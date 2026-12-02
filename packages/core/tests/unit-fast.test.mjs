@@ -2847,7 +2847,10 @@ test('IntentManager.predictNextStates returns likely next states from previousSt
 test('IntentManager.predictNextStates returns empty array before any state is tracked', () => {
   storage.clear();
   const manager = new IntentManager({ storageKey: 'predict-empty', storage, botProtection: false });
-  assert.deepEqual(manager.predictNextStates(0.3, () => true), []);
+  assert.deepEqual(
+    manager.predictNextStates(0.3, () => true),
+    [],
+  );
   manager.flushNow();
 });
 
@@ -5533,4 +5536,50 @@ test('[property] normalizedEntropyForState: clamp is never the mechanism — raw
         `expected ${expectedRaw}, got ${publicScore}`,
     );
   }
+});
+
+test('IntentManager restores a graph persisted under the legacy createBrowserIntent() key', () => {
+  const legacy = new MemoryStorage();
+  const writer = new IntentManager({
+    storageKey: 'passive-intent-engine',
+    storage: legacy,
+    botProtection: false,
+  });
+  writer.track('/home');
+  writer.track('/pricing');
+  writer.track('/home');
+  writer.flushNow();
+  writer.destroy();
+  assert.ok(legacy.getItem('passive-intent-engine'), 'precondition: legacy payload written');
+  assert.equal(legacy.getItem('passive-intent'), null, 'precondition: new key empty');
+
+  // Upgraded install: default key, nothing under it yet.
+  const reader = new IntentManager({ storage: legacy, botProtection: false });
+  assert.ok(reader.hasSeen('/pricing'), 'legacy graph should be restored');
+  reader.track('/pricing');
+  reader.track('/signup');
+  reader.flushNow();
+  assert.ok(
+    legacy.getItem('passive-intent'),
+    'next persist should write under the new default key',
+  );
+  reader.destroy();
+});
+
+test('IntentManager ignores the legacy key when a custom storageKey is configured', () => {
+  const s = new MemoryStorage();
+  s.setItem('passive-intent-engine', '{"graphBinary":"AA=="}');
+  const reads = [];
+  const spy = {
+    getItem(k) {
+      reads.push(k);
+      return s.getItem(k);
+    },
+    setItem(k, v) {
+      s.setItem(k, v);
+    },
+  };
+  const m = new IntentManager({ storageKey: 'custom', storage: spy, botProtection: false });
+  assert.ok(!reads.includes('passive-intent-engine'));
+  m.destroy();
 });

@@ -323,7 +323,12 @@ export class IntentManager {
    * ```
    */
   track(state: string): void {
-    const normalizedState = resolveTrackedState(state, 'IntentManager', this.stateNormalizer, this.onError);
+    const normalizedState = resolveTrackedState(
+      state,
+      'IntentManager',
+      this.stateNormalizer,
+      this.onError,
+    );
     if (normalizedState === null) {
       return;
     }

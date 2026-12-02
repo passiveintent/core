@@ -32,7 +32,7 @@ import type {
   IPersistenceAdapter,
 } from '../types/microkernel.js';
 import type { IntentEventMap } from '../types/events.js';
-import { DEFAULT_STORAGE_KEY } from '../defaults.js';
+import { DEFAULT_STORAGE_KEY, LEGACY_ENGINE_STORAGE_KEY } from '../defaults.js';
 import { EventEmitter } from './event-emitter.js';
 import { resolveTrackedState } from '../utils/tracked-state.js';
 
@@ -70,6 +70,10 @@ export class IntentEngine {
     let raw: string | null = null;
     try {
       raw = this.persistence.load(this.storageKey);
+      // Upgrade path: IntentEngine used to default to the legacy key.
+      if (raw === null && this.storageKey === DEFAULT_STORAGE_KEY) {
+        raw = this.persistence.load(LEGACY_ENGINE_STORAGE_KEY);
+      }
     } catch (err) {
       this.onError?.({
         code: 'RESTORE_READ',

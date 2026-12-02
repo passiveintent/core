@@ -9,22 +9,22 @@ Built with Vite + TypeScript + the `usePassiveIntent` hook.
 
 ## Demos included
 
-| Demo               | API / Event                                | Description                                      |
-| ------------------ | ------------------------------------------ | ------------------------------------------------ |
-| Overview           | `getTelemetry()`                           | Live metrics — zero PII, GDPR-compliant snapshot |
-| Basic Tracking     | `track()` + `state_change`                 | Route tracking with auto-normalization           |
-| High Entropy       | `high_entropy`                             | Erratic navigation / frustration signal          |
-| Dwell Time         | `dwell_time_anomaly`                       | Welford z-score, simulated hesitation            |
-| Trajectory         | `trajectory_anomaly`                       | Baseline graph, divergence detection             |
-| Hesitation         | `hesitation_detected`                      | Combined signal + intervention ladder recipe     |
-| Attention Return   | `attention_return`                         | Comparison-shopper "Welcome Back" pattern        |
-| Idle Detection     | `user_idle` + `user_resumed`               | 2-min idle, resume with idleMs                   |
-| Exit Intent        | `exit_intent`                              | Smart — requires Markov confidence ≥ 0.4         |
-| Bloom Filter       | `hasSeen()` + `BloomFilter`                | O(k) membership, bit visualizer, sizing API      |
-| Markov Predictions | `predictNextStates(threshold, sanitize)` + `MarkovGraph` | Prefetch next page, binary vs JSON size |
-| Bot Detection      | `bot_detected`                             | EntropyGuard — 5-signal scoring system           |
-| Conversion         | `trackConversion()`                        | Local-only revenue correlation, zero egress      |
-| Counters           | `incrementCounter/getCounter/resetCounter` | Session counters, impression capping             |
+| Demo               | API / Event                                              | Description                                      |
+| ------------------ | -------------------------------------------------------- | ------------------------------------------------ |
+| Overview           | `getTelemetry()`                                         | Live metrics — zero PII, GDPR-compliant snapshot |
+| Basic Tracking     | `track()` + `state_change`                               | Route tracking with auto-normalization           |
+| High Entropy       | `high_entropy`                                           | Erratic navigation / frustration signal          |
+| Dwell Time         | `dwell_time_anomaly`                                     | Welford z-score, simulated hesitation            |
+| Trajectory         | `trajectory_anomaly`                                     | Baseline graph, divergence detection             |
+| Hesitation         | `hesitation_detected`                                    | Combined signal + intervention ladder recipe     |
+| Attention Return   | `attention_return`                                       | Comparison-shopper "Welcome Back" pattern        |
+| Idle Detection     | `user_idle` + `user_resumed`                             | 2-min idle, resume with idleMs                   |
+| Exit Intent        | `exit_intent`                                            | Smart — requires Markov confidence ≥ 0.4         |
+| Bloom Filter       | `hasSeen()` + `BloomFilter`                              | O(k) membership, bit visualizer, sizing API      |
+| Markov Predictions | `predictNextStates(threshold, sanitize)` + `MarkovGraph` | Prefetch next page, binary vs JSON size          |
+| Bot Detection      | `bot_detected`                                           | EntropyGuard — 5-signal scoring system           |
+| Conversion         | `trackConversion()`                                      | Local-only revenue correlation, zero egress      |
+| Counters           | `incrementCounter/getCounter/resetCounter`               | Session counters, impression capping             |
 
 ---
 

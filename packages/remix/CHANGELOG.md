@@ -7,6 +7,12 @@ This package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.0.3] - Unreleased
+
+### Changed
+
+- Peer dependency widened to `@passiveintent/react` `^1.2.0 || ^2.0.0`. No behavior changes in this package. Note that `usePredictiveLink()` in `@passiveintent/react` 2.0.0 requires a `sanitize` allowlist.
+
 ## [1.0.2] — 2026-03-29
 
 ### Fixed

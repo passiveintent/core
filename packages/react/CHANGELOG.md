@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.0] - Unreleased
+
+> **Major release**, published alongside `@passiveintent/core` 2.0.0. Set the date when publishing.
+
+### Changed
+
+- **BREAKING (behavioral): `usePredictiveLink()` fails closed without `sanitize`.** When no `sanitize` predicate is passed, the hook returns no predictions and prefetches nothing. Previously it returned and prefetched every candidate above the threshold. Pass an allowlist: `usePredictiveLink({ sanitize: (s) => SAFE_ROUTES.has(s) })`.
+- Internal calls to `predictNextStates()` (used for exit-intent targeting and propensity) pass an explicit allow-all predicate, so their behavior is unchanged.
+- Peer dependency widened to `@passiveintent/core` `^1.1.0 || ^2.0.0`.
+
 ## [1.3.1] - 2026-03-29
 
 ### Deprecated

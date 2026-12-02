@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   BrowserStorageAdapter,
   BrowserTimerAdapter,
+  createBrowserIntent,
   IntentManager,
   MemoryStorageAdapter,
 } from '../dist/src/index.js';
@@ -60,6 +61,46 @@ test('BrowserStorageAdapter gracefully degrades when window/localStorage are una
   }
 });
 
+test('IntentManager defaults to volatile in-memory storage when no adapter is provided', () => {
+  const originalWindow = globalThis.window;
+  const backingStore = new Map();
+
+  try {
+    globalThis.window = {
+      localStorage: {
+        getItem: (key) => backingStore.get(key) ?? null,
+        setItem: (key, value) => backingStore.set(key, value),
+        removeItem: (key) => backingStore.delete(key),
+      },
+    };
+
+    const first = new IntentManager({
+      storageKey: 'volatile-default',
+      botProtection: false,
+    });
+
+    first.track('home');
+    first.flushNow();
+    first.destroy();
+
+    assert.equal(backingStore.get('passiveintent:volatile-default') ?? null, null);
+
+    const second = new IntentManager({
+      storageKey: 'volatile-default',
+      botProtection: false,
+    });
+
+    assert.equal(second.hasSeen('home'), false);
+    second.destroy();
+  } finally {
+    if (originalWindow !== undefined) {
+      globalThis.window = originalWindow;
+    } else {
+      delete globalThis.window;
+    }
+  }
+});
+
 test('BrowserTimerAdapter works with platform timers and monotonic fallback', () => {
   const timer = new BrowserTimerAdapter();
   let fired = false;
@@ -97,4 +138,37 @@ test('IntentManager runs with custom storage+manual timer adapters (runtime matr
   );
   timer.advance(11);
   assert.ok(storage.getItem('compat-matrix'));
+});
+
+test('createBrowserIntent() keeps the graph saved under the pre-unification default key', () => {
+  const originalWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    // Simulate a previous release that persisted under 'passive-intent-engine'.
+    const old = createBrowserIntent({ storageKey: 'passive-intent-engine' });
+    old.track('/home');
+    old.track('/pricing');
+    old.flushNow();
+    old.destroy();
+    assert.ok(store.get('passiveintent:passive-intent-engine'), 'precondition: legacy payload');
+
+    // Upgraded release: default key.
+    const upgraded = createBrowserIntent();
+    assert.ok(upgraded.hasSeen('/pricing'), 'learned graph must survive the upgrade');
+    upgraded.track('/home');
+    upgraded.track('/signup');
+    upgraded.flushNow();
+    assert.ok(store.get('passiveintent:passive-intent'), 'next persist uses the new key');
+    upgraded.destroy();
+  } finally {
+    if (originalWindow !== undefined) globalThis.window = originalWindow;
+    else delete globalThis.window;
+  }
 });

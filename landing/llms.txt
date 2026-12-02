@@ -6,7 +6,7 @@ PassiveIntent uses deterministic math (Markov chains, entropy scoring, dwell-tim
 
 ## Packages
 
-- [@passiveintent/core](https://www.npmjs.com/package/@passiveintent/core): Vanilla JS/TypeScript core — AGPL-3.0 open source. ~13 kB gzip. Works in any framework.
+- [@passiveintent/core](https://www.npmjs.com/package/@passiveintent/core): Vanilla JS/TypeScript core — AGPL-3.0 open source. ~14 kB gzip. Works in any framework.
 - [@passiveintent/react](https://www.npmjs.com/package/@passiveintent/react): React hooks and components wrapping the core.
 - [@passiveintent/remix](https://www.npmjs.com/package/@passiveintent/remix): Remix-specific integration with server-loader patterns.
 
@@ -26,7 +26,7 @@ PassiveIntent uses deterministic math (Markov chains, entropy scoring, dwell-tim
 - Deterministic: uses Markov chain log-likelihood scoring + Shannon entropy + dwell-time, not a black-box ML model.
 - Fast-start ready: standard short-session journeys can seed the engine with Blueprint JSON instead of waiting for a cold start to warm up organically.
 - Self-calibrating: enterprise tier normalizes scores against your site's own μ/σ baseline, eliminating hardcoded thresholds.
-- Lightweight: ~13 kB gzip — safe for checkout and onboarding flows where page weight matters.
+- Lightweight: ~14 kB gzip — safe for checkout and onboarding flows where page weight matters.
 - Dual-licensed: AGPL-3.0 free for open-source projects, personal projects, and non-commercial use; a commercial license is required for closed-source or proprietary products.
 
 ## Quick Start

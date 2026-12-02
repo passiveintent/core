@@ -26,6 +26,7 @@ import { buildIntentManagerOptions } from './config-normalizer.js';
 import { EventEmitter } from './event-emitter.js';
 import { SignalEngine } from './signal-engine.js';
 import { PersistenceCoordinator } from './persistence-coordinator.js';
+import { HOLDOUT_KEY_SUFFIX, resolveAssignmentGroup } from './holdout.js';
 import { LifecycleCoordinator } from './lifecycle-coordinator.js';
 import type { EnginePolicy } from './policies/engine-policy.js';
 import { DwellTimePolicy } from './policies/dwell-time-policy.js';
@@ -98,15 +99,36 @@ export class IntentManager {
         ? crypto.randomUUID()
         : Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 
-    // A/B holdout assignment: randomly place the session in 'control' or 'treatment'.
-    this.assignmentGroup = Math.random() * 100 < opts.holdoutPercent ? 'control' : 'treatment';
+    const storage: StorageAdapter = config.storage ?? new MemoryStorageAdapter();
+
+    // A/B holdout assignment. Sticky by default: reused from storage while the
+    // holdout percentage is unchanged, so one visitor stays in one arm.
+    const holdoutKey = opts.storageKey + HOLDOUT_KEY_SUFFIX;
+    const holdout = resolveAssignmentGroup(
+      storage,
+      holdoutKey,
+      opts.holdoutPercent,
+      opts.holdoutSticky,
+    );
+    this.assignmentGroup = holdout.group;
+    if (holdout.toPersist !== null) {
+      try {
+        storage.setItem(holdoutKey, holdout.toPersist);
+      } catch (err) {
+        this.onError?.({
+          code: 'STORAGE_WRITE',
+          message: 'IntentManager: failed to persist holdout assignment',
+          originalError: err,
+        });
+      }
+    }
 
     // ── PersistenceCoordinator (restore on construction) ──────────────────────
     const persistenceCoordinator = new PersistenceCoordinator({
       storageKey: opts.storageKey,
       persistDebounceMs: opts.persistDebounceMs,
       persistThrottleMs: opts.persistThrottleMs,
-      storage: config.storage ?? new MemoryStorageAdapter(),
+      storage,
       asyncStorage: config.asyncStorage ?? null,
       timer: this.timer,
       onError: config.onError,
@@ -289,19 +311,37 @@ export class IntentManager {
     // incurring a second full normalization pass.
     const storageKey = config.storageKey ?? DEFAULT_STORAGE_KEY;
     // Await the single I/O call up-front so the constructor stays synchronous.
-    const raw = await config.asyncStorage.getItem(storageKey);
+    const asyncStorage = config.asyncStorage;
+    const holdoutKey = storageKey + HOLDOUT_KEY_SUFFIX;
+    const raw = await asyncStorage.getItem(storageKey);
+    // The holdout assignment is optional state: a failed read means a fresh draw.
+    let rawHoldout: string | null = null;
+    try {
+      rawHoldout = await asyncStorage.getItem(holdoutKey);
+    } catch {
+      rawHoldout = null;
+    }
 
-    // Build a minimal sync bridge that serves the pre-read payload to restore()
-    // and is otherwise a no-op for setItem (async writes go through asyncStorage
-    // inside persist()).
+    // Build a minimal sync bridge that serves the pre-read values to the
+    // constructor. Graph writes are a no-op here (async writes go through
+    // asyncStorage inside persist()); the holdout assignment is forwarded to
+    // asyncStorage fire-and-forget.
     // Note: `storage` is explicitly omitted from the spread so that if the
     // caller also set `config.storage`, we don't inadvertently trigger the
     // "both adapters provided" warning in the constructor.
     const preloadBridge: StorageAdapter = {
-      // getItem is invoked exactly once — by restore() in the constructor.
-      getItem: () => raw,
-      setItem: () => {
-        /* writes handled async in persist() */
+      getItem: (key) => (key === storageKey ? raw : key === holdoutKey ? rawHoldout : null),
+      setItem: (key, value) => {
+        if (key !== holdoutKey) return; /* graph writes handled async in persist() */
+        Promise.resolve()
+          .then(() => asyncStorage.setItem(key, value))
+          .catch((err: unknown) => {
+            config.onError?.({
+              code: 'STORAGE_WRITE',
+              message: 'IntentManager: failed to persist holdout assignment',
+              originalError: err,
+            });
+          });
       },
     };
     const { storage: _omit, ...restConfig } = config;

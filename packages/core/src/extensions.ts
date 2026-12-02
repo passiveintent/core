@@ -27,3 +27,15 @@ export type {
   SessionSignal,
   SessionSignalType,
 } from './session-context.js';
+
+export { createOutcomeRecorder, computeLift } from './outcome.js';
+export type {
+  LiftArm,
+  LiftOptions,
+  LiftResult,
+  OutcomeRecord,
+  OutcomeRecorder,
+  OutcomeRecorderOptions,
+  OutcomeSignal,
+  OutcomeSource,
+} from './outcome.js';

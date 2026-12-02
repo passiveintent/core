@@ -27,7 +27,8 @@ export type IntentEventName =
   | 'attention_return'
   | 'user_idle'
   | 'user_resumed'
-  | 'exit_intent';
+  | 'exit_intent'
+  | 'holdout_suppressed';
 
 export interface ConversionPayload {
   type: string;
@@ -170,6 +171,18 @@ export interface ExitIntentPayload {
   likelyNext: string | null;
 }
 
+/**
+ * Emitted **only in the control group** of an A/B holdout, in place of a
+ * signal the holdout suppressed. It carries no signal detail, only which
+ * signal would have fired and where, so control sessions can be counted as
+ * eligible for an intervention without being shown one. This is what makes
+ * an eligibility-matched lift comparison possible.
+ */
+export interface HoldoutSuppressedPayload {
+  kind: 'high_entropy' | 'trajectory_anomaly' | 'dwell_time_anomaly' | 'hesitation_detected';
+  state: string;
+}
+
 export interface IntentEventMap {
   high_entropy: HighEntropyPayload;
   trajectory_anomaly: TrajectoryAnomalyPayload;
@@ -183,6 +196,7 @@ export interface IntentEventMap {
   user_idle: UserIdlePayload;
   user_resumed: UserResumedPayload;
   exit_intent: ExitIntentPayload;
+  holdout_suppressed: HoldoutSuppressedPayload;
 }
 
 export interface DwellTimeConfig {
@@ -577,12 +591,23 @@ export interface IntentManagerConfig {
    * Sessions in the **control** group still perform all entropy, trajectory,
    * and dwell-time calculations and increment the telemetry counters, but
    * will **not** emit `high_entropy`, `trajectory_anomaly`,
-   * `dwell_time_anomaly`, or `hesitation_detected` events.  This lets you
-   * measure conversion lift (ROI) without any server-side tracking.
+   * `dwell_time_anomaly`, or `hesitation_detected` events. Each suppressed
+   * signal emits `holdout_suppressed` instead, so control sessions can still
+   * be counted as eligible. `exit_intent`, `attention_return` and `user_idle`
+   * are not suppressed; gate interventions on those yourself (see
+   * `createOutcomeRecorder().shouldIntervene()` in `@passiveintent/core/extensions`).
+   *
+   * **Sticky assignment** (`sticky`, default `true`): the group is persisted in
+   * the configured `storage` under `<storageKey>:holdout` and reused on later
+   * page loads while `percentage` is unchanged, so one visitor stays in one
+   * arm. With `createAsync()` the assignment is read and written through
+   * `asyncStorage`. Without persistent storage (the default in-memory
+   * adapter) the group is drawn per engine instance. Set `sticky: false` to
+   * draw per instance regardless.
    *
    * The assigned group is exposed via `getTelemetry().assignmentGroup`.
    */
-  holdoutConfig?: { percentage: number };
+  holdoutConfig?: { percentage: number; sticky?: boolean };
   /**
    * Enable optional cross-tab synchronization via the
    * [BroadcastChannel API](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel).

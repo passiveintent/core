@@ -13,7 +13,7 @@
 [![Open Vanilla JS demo in StackBlitz](https://img.shields.io/badge/StackBlitz-Vanilla%20JS-1389FD?logo=stackblitz&logoColor=white)](https://stackblitz.com/github/passiveintent/core/tree/main/demo)
 [![Open React demo in StackBlitz](https://img.shields.io/badge/StackBlitz-React-1389FD?logo=stackblitz&logoColor=white)](https://stackblitz.com/github/passiveintent/core/tree/main/demo-react)
 
-**PassiveIntent is a ~13 kB gzip, zero-egress intent engine that detects user hesitation and frustration in real-time.**
+**PassiveIntent is a ~14 kB gzip, zero-egress intent engine that detects user hesitation and frustration in real-time.**
 Catch rage-clicks, prevent checkout abandonment, and trigger personalized UI interventions in `< 2ms`—all entirely within the browser. Because zero behavioral data leaves the device by default, PassiveIntent can **reduce cookie-consent and GDPR overhead** for intent detection, subject to your full implementation and legal review.
 
 _(Under the hood, it uses a highly-optimized sparse Markov graph and Bloom filters to model probabilistic intent locally.)_
@@ -25,7 +25,7 @@ _(Under the hood, it uses a highly-optimized sparse Markov graph and Bloom filte
 - **Detect True Hesitation:** Evaluates user reading speed and dwell-time anomalies dynamically, allowing you to trigger "Free Shipping" tooltips exactly when a user hesitates at checkout.
 - **Cold-Start Friendly Math:** Unlike brittle rule engines that overreact to brand-new users, PassiveIntent can apply Bayesian Laplace smoothing (`smoothingAlpha`) so Day-1 organic traffic is handled gracefully instead of being penalized by sparse-history spikes.
 - **Bot & Scraper Resilient:** Built-in `EntropyGuard` automatically detects impossibly fast or robotic click cadences, preventing bots from triggering your interventions.
-- **Zero Performance Hit:** Capped at 500 tracked states, compiles to a ~13 kB gzip footprint (opt-in `/extensions` add ~2 kB), and uses dirty-flag persistence to skip unnecessary writes.
+- **Zero Performance Hit:** Capped at 500 tracked states, compiles to a ~14 kB gzip footprint (opt-in `/extensions` add ~3 kB), and uses dirty-flag persistence to skip unnecessary writes.
 - **SPA-Ready Lifecycle:** SSR-safe adapters and a clean `destroy()` API make it drop-in compatible with Next.js, Vue, Angular, and React Router.
 - **Comparison Shopper Awareness:** Automatically detects users who leave and return after ≥ 15 seconds, firing an `attention_return` event so you can greet them with a personalized welcome-back offer.
 - **Idle-State Detection:** Tracks interaction silence with a lightweight polling loop and fires `user_idle` / `user_resumed` events, letting you dim overlays or pause expensive animations without any extra timers.
@@ -217,6 +217,47 @@ session: 312s
 likely next: /checkout/review (0.62)
 signals: dwell_time_anomaly@/checkout/payment=2.8
 ```
+
+**10. Measure Lift — Prove the Interventions Pay for Themselves**
+
+A holdout tells you whether acting on intent signals changes conversion. `createOutcomeRecorder()` keeps an anonymous per-session tally (which signals the visitor was eligible for, which interventions you showed, whether they converted). You send `record()` to your own analytics, and `computeLift()` compares the arms wherever you aggregate the records.
+
+```ts
+import { createBrowserIntent } from '@passiveintent/core';
+import { createOutcomeRecorder } from '@passiveintent/core/extensions';
+
+const intent = createBrowserIntent({ holdoutConfig: { percentage: 10 } }); // sticky per visitor
+const outcome = createOutcomeRecorder(intent, { experiment: 'exit-offer-v1' });
+
+intent.on('exit_intent', () => {
+  if (!outcome.shouldIntervene()) return; // exit_intent is not suppressed in control
+  showOffer();
+  outcome.shown('exit_offer');
+});
+
+// checkout: intent.trackConversion({ type: 'purchase', value: 49 });
+addEventListener('pagehide', () =>
+  navigator.sendBeacon('/analytics/outcome', JSON.stringify(outcome.record())),
+);
+```
+
+```ts
+// server, warehouse job or notebook
+import { computeLift } from '@passiveintent/core/extensions';
+
+const r = computeLift(records, { experiment: 'exit-offer-v1', signal: 'exit_intent' });
+// r.treatment.rate, r.control.rate, r.absoluteLift, r.relativeLift,
+// r.ci95, r.pValue, r.sufficient, r.exposureRate
+```
+
+How it stays honest:
+
+- **Sticky assignment.** The holdout group is persisted under `<storageKey>:holdout`, so a visitor stays in one arm across page loads. Changing `percentage` re-draws.
+- **Eligibility in both arms.** In control the engine emits `holdout_suppressed` in place of each suppressed signal, so `signal: 'exit_intent'` (or `'hesitation_detected'`, and so on) compares only visitors who would have seen the intervention.
+- **Intent-to-treat.** Treatment sessions count whether or not you actually showed something; `exposureRate` reports how often you did.
+- **`sufficient` is a floor, not a verdict.** It needs at least 30 sessions and 5 conversions per arm before the normal approximation means anything. Decide your sample size before looking, and don't stop the test the first time `pValue` dips under 0.05.
+
+Records hold no identifiers or state labels, but sending them is still an egress you disclose.
 
 ## Install
 
@@ -562,7 +603,7 @@ All fields are optional. Pass them to `new IntentManager(config)` or `IntentMana
 | `eventCooldownMs`               | `number`                                                 | `0`                                                   | Minimum ms between consecutive emissions of the same cooldown-gated event (`high_entropy`, `trajectory_anomaly`, `dwell_time_anomaly`). `0` disables throttling.                                                                                                                                      |
 | `hesitationCorrelationWindowMs` | `number`                                                 | `30000`                                               | Max gap (ms) between a `trajectory_anomaly` and a `dwell_time_anomaly` for them to combine into a `hesitation_detected` event.                                                                                                                                                                        |
 | `driftProtection`               | `{ maxAnomalyRate: number; evaluationWindowMs: number }` | `{ maxAnomalyRate: 0.4, evaluationWindowMs: 300000 }` | Killswitch: disables trajectory evaluation when anomaly rate exceeds `maxAnomalyRate` within the rolling window. Set `maxAnomalyRate: 1` to disable.                                                                                                                                                  |
-| `holdoutConfig`                 | `{ percentage: number }`                                 | —                                                     | Local A/B holdout: `percentage` (0–100) chance of routing a session to the `'control'` group, which suppresses anomaly events. Visible via `getTelemetry().assignmentGroup`.                                                                                                                          |
+| `holdoutConfig`                 | `{ percentage: number; sticky?: boolean }`               | —                                                     | Local A/B holdout: `percentage` (0–100) chance of routing a visitor to the `'control'` group, which suppresses anomaly events and emits `holdout_suppressed` instead. Sticky by default (persisted under `<storageKey>:holdout`). Visible via `getTelemetry().assignmentGroup`; see recipe 10.        |
 | `benchmark`                     | `BenchmarkConfig`                                        | —                                                     | Enable op-latency instrumentation: `{ enabled?: boolean, maxSamples?: number }`. Read results via `getPerformanceReport()`.                                                                                                                                                                           |
 | `onError`                       | `(error: PassiveIntentError) => void`                    | —                                                     | Non-fatal error callback for storage errors, quota exhaustion, parse failures, and validation errors. The engine never throws to the host.                                                                                                                                                            |
 
@@ -623,6 +664,8 @@ import { PropensityCalculator } from '@passiveintent/core';
 | `createRouteTemplateNormalizer` | `(templates: string[], { unmatched?: 'keep' \| 'drop' }) => (state: string) => string`          | Builds a `stateNormalizer` that collapses matching paths onto templates (`/products/:slug`, `/account/*`). Unmatched paths are kept unchanged by default; pass `unmatched: 'drop'` to exclude them so only template labels are recorded or persisted. |
 | `enableSpeculativeNavigation`   | `(intent, options) => () => void`                                                               | Writes allowlisted Markov predictions into a `<script type="speculationrules">` (or `<link rel="prefetch">` fallback). From `/extensions`; see recipe 8.                                                                                              |
 | `createSessionContextRecorder`  | `(intent, options?) => { get, toPrompt, dispose }`                                              | Rolling session summary for LLM prompts or rules layers. From `/extensions`; see recipe 9.                                                                                                                                                            |
+| `createOutcomeRecorder`         | `(intent, { experiment? }) => { group, shouldIntervene, shown, record, dispose }`               | Anonymous per-session outcome record (eligibility, interventions shown, conversions) for holdout lift measurement. From `/extensions`; see recipe 10.                                                                                                 |
+| `computeLift`                   | `(records, { experiment?, signal?, intervention? }) => LiftResult`                              | Pure holdout comparison: per-arm rates, absolute/relative lift, 95% CI, two-proportion z-test p-value, sufficiency flag. From `/extensions`; see recipe 10.                                                                                           |
 | `MAX_STATE_LENGTH`              | `256` (constant)                                                                                | Hard upper bound on state label length accepted by `BroadcastSync`. Payloads exceeding this are silently dropped.                                                                                                                                     |
 | `MAX_PLAUSIBLE_DWELL_MS`        | `1_800_000` (constant, 30 min)                                                                  | Threshold above which a dwell-time or tab-hidden duration is considered implausible (CPU suspend / OS sleep). Measurements exceeding this are discarded and trigger a `session_stale` event (when `dwellTime.enabled` is `true`).                     |
 | `ATTENTION_RETURN_THRESHOLD_MS` | `15_000` (constant, 15 s)                                                                       | Minimum tab-hidden duration before `attention_return` fires. Long enough to filter quick alt-tab glances; short enough to catch comparison shopping.                                                                                                  |

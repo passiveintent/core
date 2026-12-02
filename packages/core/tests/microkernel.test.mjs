@@ -1092,7 +1092,11 @@ test('LocalStorageAdapter: load() migrates legacy unprefixed key to namespaced k
     // First read: should find the legacy key, migrate it, and return the value.
     assert.equal(adapter.load('intent-key'), 'legacy-value');
     // After migration the value must be stored under the namespaced key.
-    assert.equal(store.get('passiveintent:intent-key'), 'legacy-value', 'namespaced key must be written');
+    assert.equal(
+      store.get('passiveintent:intent-key'),
+      'legacy-value',
+      'namespaced key must be written',
+    );
     // The old unprefixed key must be removed.
     assert.equal(store.has('intent-key'), false, 'legacy key must be deleted after migration');
   } finally {
@@ -1116,7 +1120,11 @@ test('LocalStorageAdapter: load() does NOT perform legacy migration for custom n
     // The namespaced key is absent; migration must NOT fall back to the unprefixed key.
     assert.equal(adapter.load('intent-key'), null);
     // Legacy key must remain untouched.
-    assert.equal(store.has('intent-key'), true, 'legacy key must not be touched by a custom-namespace adapter');
+    assert.equal(
+      store.has('intent-key'),
+      true,
+      'legacy key must not be touched by a custom-namespace adapter',
+    );
   } finally {
     delete global.window;
   }

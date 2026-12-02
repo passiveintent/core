@@ -100,7 +100,11 @@ test('BrowserStorageAdapter: getItem() migrates legacy unprefixed key to namespa
     // First read must fall back to the unprefixed key and return the value.
     assert.equal(adapter.getItem('intent-key'), 'legacy-value');
     // The value must now be stored under the namespaced key.
-    assert.equal(store.get('passiveintent:intent-key'), 'legacy-value', 'value must be migrated to namespaced key');
+    assert.equal(
+      store.get('passiveintent:intent-key'),
+      'legacy-value',
+      'value must be migrated to namespaced key',
+    );
     // The legacy unprefixed key must be removed.
     assert.equal(store.has('intent-key'), false, 'legacy key must be deleted after migration');
     // Subsequent reads must hit the namespaced key directly.

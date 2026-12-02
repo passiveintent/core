@@ -88,9 +88,7 @@ export interface PassiveIntentProviderProps {
  */
 function buildMergedConfig(
   configRef: React.RefObject<IntentManagerConfig>,
-  adaptersRef: React.RefObject<
-    Partial<{ storage: StorageAdapter; timer: TimerAdapter; lifecycle: LifecycleAdapter }>
-  >,
+  adaptersRef: React.RefObject<PassiveIntentProviderProps['adapters']>,
 ): IntentManagerConfig {
   return {
     ...configRef.current,

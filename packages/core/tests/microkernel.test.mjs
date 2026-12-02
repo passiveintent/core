@@ -28,7 +28,7 @@ import {
   ContinuousGraphModel,
   LocalStorageAdapter,
   MouseKinematicsAdapter,
-} from '../dist/plugins/web/index.js';
+} from '../dist/src/plugins/web/index.js';
 import { createBrowserIntent } from '../dist/src/factory.js';
 
 // ---------------------------------------------------------------------------

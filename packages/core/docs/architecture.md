@@ -3124,9 +3124,11 @@ If the host website suffers a Cross-Site Scripting (XSS) attack, the rogue scrip
 **Our Mitigation:** **Identifier minimization, not cryptography.**
 If a rogue script steals the PassiveIntent `localStorage` payload, it acquires two things:
 
-1. **A Binary Bloom Filter:** A bitset of FNV-1a hashes. It is mathematically impossible to un-hash this bitset to determine which pages the user visited.
+1. **A Binary Bloom Filter:** A bitset of FNV-1a hashes. It cannot be inverted directly, but FNV-1a is not a cryptographic hash and a site's route space is small and public, so an attacker can test known routes for membership. Treat it as obfuscation, not protection.
 2. **A Serialized Markov Graph:** It contains normalized state labels and aggregate transition counts. The engine strips unstable identifiers (UUIDs, ObjectIDs, query parameters) before persistence, but route-level history remains visible to any script already running in the page origin.
    This reduces direct identifier exposure, but it does not protect against an in-origin XSS attacker reading normalized behavioral history.
+
+   **Recommended control:** collapse sensitive slugs before they are recorded with `createRouteTemplateNormalizer(['/products/:slug', '/account/*'], { unmatched: 'drop' })`. Salting or encrypting labels at rest is deliberately not offered: the key would ship in the same bundle the attacker's script runs next to, so it would add complexity without adding protection.
 
 ### 3. Cross-Tab Injection
 

@@ -35,6 +35,26 @@ Elastic, Qt, and every major dual-licensed open-source project.
 
 ---
 
+## AI-Assisted Contributions
+
+AI coding tools (Copilot, Claude, Cursor and similar) are welcome. Because the
+CLA is a legal agreement that only a person can sign, these rules keep the IP
+chain clean:
+
+- **A human submits and authors the commits.** The person opening the PR is the
+  commit author and signs the CLA. The CLA's "you have the legal right to
+  submit the code" confirmation applies to AI-assisted code too, so review what
+  you submit as if you had typed it.
+- **Credit tools with a trailer, not as the author.** Add a
+  `Co-Authored-By:` line naming the tool if you like. Do not commit under a
+  tool's identity (for example `noreply@anthropic.com` or a Copilot bot
+  address), because the CLA bot cannot match it to a signer.
+- **Bot-opened PRs** (Copilot coding agent, Dependabot) are merged only after a
+  maintainer has reviewed them. The maintainer takes responsibility for them,
+  and the CLA status on such PRs may stay pending.
+
+---
+
 ## What We Accept
 
 | Contribution                         | Accepted?        | Notes                          |

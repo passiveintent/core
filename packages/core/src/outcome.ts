@@ -346,8 +346,8 @@ function arm(sessions: number, converted: number, value: number): LiftArm {
  * several correlated records to one arm and the standard error comes out too
  * small. Records carry no identifier, so this function cannot deduplicate:
  * pass at most one record per visitor (for example, the first or last
- * session per visitor in your own pipeline), or use cluster-robust inference
- * if you keep repeat sessions.
+ * session per visitor in your own pipeline). With repeat sessions, `zScore`,
+ * `pValue` and `ci95` are not valid; use a cluster-robust analysis instead.
  */
 export function computeLift(records: readonly unknown[], options: LiftOptions = {}): LiftResult {
   const excludeBots = options.excludeBots !== false;

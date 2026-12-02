@@ -744,13 +744,18 @@ export class IntentManager {
 /* ------------------------------------------------------------------ */
 
 /** In-flight holdout resolutions, so concurrent createAsync() calls agree. */
-const inflightHoldout = new WeakMap<AsyncStorageAdapter, Map<string, Promise<string | null>>>();
+interface InflightHoldout {
+  percentage: number;
+  promise: Promise<string | null>;
+}
+const inflightHoldout = new WeakMap<AsyncStorageAdapter, Map<string, InflightHoldout>>();
 
 /**
  * Read the stored holdout assignment, drawing and writing one when missing.
  * Resolves to the raw value the constructor should see under the holdout key.
- * Concurrent calls for the same adapter and key share one resolution, so two
- * engines created at once land in the same arm. Never rejects.
+ * Concurrent calls for the same adapter, key and percentage share one
+ * resolution, so engines created at once land in the same arm; a call with a
+ * different percentage is serialized after it. Never rejects.
  */
 function preloadHoldout(
   asyncStorage: AsyncStorageAdapter,
@@ -765,7 +770,9 @@ function preloadHoldout(
   }
   const byKey = existing;
   const pending = byKey.get(key);
-  if (pending) return pending;
+  // Same percentage: share the resolution. Different percentage: run after it,
+  // so this call re-reads the stored record and persists its own draw.
+  if (pending && pending.percentage === percentage) return pending.promise;
 
   const report = (code: 'STORAGE_READ' | 'STORAGE_WRITE', message: string, err: unknown) => {
     try {
@@ -813,8 +820,11 @@ function preloadHoldout(
     return resolved.toPersist;
   };
 
-  const promise = run();
-  byKey.set(key, promise);
-  void promise.then(() => byKey.delete(key));
+  const promise = pending ? pending.promise.then(run) : run();
+  const entry: InflightHoldout = { percentage, promise };
+  byKey.set(key, entry);
+  void promise.then(() => {
+    if (byKey.get(key) === entry) byKey.delete(key);
+  });
   return promise;
 }

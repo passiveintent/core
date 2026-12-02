@@ -227,6 +227,27 @@ test('holdout: concurrent createAsync calls land in the same arm', async () => {
   }
 });
 
+test('holdout: concurrent createAsync calls with different percentages each persist their own', async () => {
+  const asyncStorage = makeAsyncStorage([], { delayMs: 2 });
+  const [a, b] = await Promise.all([
+    IntentManager.createAsync({
+      asyncStorage,
+      botProtection: false,
+      holdoutConfig: { percentage: 25 },
+    }),
+    IntentManager.createAsync({
+      asyncStorage,
+      botProtection: false,
+      holdoutConfig: { percentage: 75 },
+    }),
+  ]);
+  const stored = JSON.parse(asyncStorage.map.get(KEY));
+  assert.equal(stored.p, 75);
+  assert.equal(stored.g, b.getTelemetry().assignmentGroup);
+  a.destroy();
+  b.destroy();
+});
+
 test('holdout: createAsync skips the holdout read when it is not used', async () => {
   for (const holdoutConfig of [
     { percentage: 50, sticky: false },

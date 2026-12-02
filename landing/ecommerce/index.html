@@ -140,7 +140,7 @@
                 "name": "Does PassiveIntent require cookie banners to work?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "For the default zero-egress, in-memory deployment, no. If you enable persistent browser storage or export graph data to your own infrastructure, your consent and privacy obligations depend on your implementation and legal review."
+                  "text": "For a zero-egress, in-memory deployment (new IntentManager() without a storage adapter), no. If you use persistent browser storage (including createBrowserIntent(), which saves to localStorage by default) or export graph data to your own infrastructure, your consent and privacy obligations depend on your implementation and legal review."
                 }
               },
               {
@@ -832,8 +832,8 @@
           </article>
           <article class="commerce-positioning-card">
             <span class="article-source">Invisible-footprint hook</span>
-            <h3>An 11kB script your storefront team will not hate.</h3>
-            <p>11kB. No heavy pixels. No DOM churn.</p>
+            <h3>A 13kB script your storefront team will not hate.</h3>
+            <p>13kB. No heavy pixels. No DOM churn.</p>
           </article>
         </div>
 
@@ -863,7 +863,7 @@
             <p class="eyebrow">Shadow mode offer</p>
             <h2>Prove it on your traffic. Free.</h2>
             <p class="section-copy">
-              Install the 11kB script in Shadow Mode. It stays silent for 14 days, then returns a
+              Install the 13kB script in Shadow Mode. It stays silent for 14 days, then returns a
               clean audit of missed revenue and recoverable intent.
             </p>
             <p class="commerce-shadow-subtext">
@@ -894,9 +894,11 @@
           <details>
             <summary>Does PassiveIntent require cookie banners to work?</summary>
             <p>
-              For the default zero-egress, in-memory deployment, no.* If you enable persistent
-              browser storage or export graph data to your own infrastructure, your consent and
-              privacy obligations depend on your implementation and legal review.
+              For a zero-egress, in-memory deployment (new IntentManager() without a storage
+              adapter), no.* If you use persistent browser storage (including createBrowserIntent(),
+              which saves to localStorage by default) or export graph data to your own
+              infrastructure, your consent and privacy obligations depend on your implementation and
+              legal review.
             </p>
           </details>
           <details>

@@ -12,7 +12,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [Unreleased]
+## [2.0.0] - Unreleased
+
+> **Major release.** `predictNextStates()` now fails closed without a sanitizer (see below). Set the date when publishing.
 
 ### Changed
 

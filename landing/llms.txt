@@ -6,7 +6,7 @@ PassiveIntent uses deterministic math (Markov chains, entropy scoring, dwell-tim
 
 ## Packages
 
-- [@passiveintent/core](https://www.npmjs.com/package/@passiveintent/core): Vanilla JS/TypeScript core — AGPL-3.0 open source. ~11 kB gzip. Works in any framework.
+- [@passiveintent/core](https://www.npmjs.com/package/@passiveintent/core): Vanilla JS/TypeScript core — AGPL-3.0 open source. ~13 kB gzip. Works in any framework.
 - [@passiveintent/react](https://www.npmjs.com/package/@passiveintent/react): React hooks and components wrapping the core.
 - [@passiveintent/remix](https://www.npmjs.com/package/@passiveintent/remix): Remix-specific integration with server-loader patterns.
 
@@ -26,7 +26,7 @@ PassiveIntent uses deterministic math (Markov chains, entropy scoring, dwell-tim
 - Deterministic: uses Markov chain log-likelihood scoring + Shannon entropy + dwell-time, not a black-box ML model.
 - Fast-start ready: standard short-session journeys can seed the engine with Blueprint JSON instead of waiting for a cold start to warm up organically.
 - Self-calibrating: enterprise tier normalizes scores against your site's own μ/σ baseline, eliminating hardcoded thresholds.
-- Lightweight: ~11 kB gzip — safe for checkout and onboarding flows where page weight matters.
+- Lightweight: ~13 kB gzip — safe for checkout and onboarding flows where page weight matters.
 - Dual-licensed: AGPL-3.0 free for open-source projects, personal projects, and non-commercial use; a commercial license is required for closed-source or proprietary products.
 
 ## Quick Start
@@ -43,7 +43,7 @@ Q: Does PassiveIntent send any data to external servers?
 A: No. The AGPL core is fully zero-egress. All behavioral math runs in the browser. Enterprise deployments can optionally stream anonymized calibration aggregates to your own infrastructure only.
 
 Q: Is it cookie-free and GDPR-compliant?
-A: In the default zero-egress, in-memory deployment, yes.* PassiveIntent does not use cookies or browser fingerprinting, and PassiveIntent does not receive the data. If you enable persistent browser storage or export graph data to your own infrastructure, your consent and controller obligations depend on your implementation and counsel.
+A: In a zero-egress, in-memory deployment (new IntentManager() without a storage adapter), yes.* PassiveIntent does not use cookies or browser fingerprinting, and PassiveIntent does not receive the data. If you use persistent browser storage (including createBrowserIntent(), which saves to localStorage by default) or export graph data to your own infrastructure, your consent and controller obligations depend on your implementation and counsel.
 
 Q: What signals does it detect?
 A: Pricing hesitation, exit intent, trajectory drift, scroll reversal, dwell-time anomalies, high navigation entropy, and compound hesitation states. See the cheatsheet for the full behavioral topography matrix.

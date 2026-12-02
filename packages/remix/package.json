@@ -1,6 +1,6 @@
 {
   "name": "@passiveintent/remix",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "description": "Remix/Shopify Hydrogen adapter for PassiveIntent — thin wrapper over @passiveintent/react with SSR-safe dual entry points.",
   "author": "Purushottam <purushottam@passiveintent.dev> (https://github.com/passiveintent)",
@@ -53,7 +53,7 @@
     "verify:package": "npm run build && node scripts/verify-package.mjs"
   },
   "peerDependencies": {
-    "@passiveintent/react": "^1.2.0",
+    "@passiveintent/react": "^1.2.0 || ^2.0.0",
     "@remix-run/react": ">=2.0.0",
     "@remix-run/server-runtime": ">=2.0.0",
     "react": ">=18.0.0",

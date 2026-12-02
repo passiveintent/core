@@ -235,6 +235,8 @@ intent.on('exit_intent', () => {
   outcome.shown('exit_offer');
 });
 
+intent.track(location.pathname); // and on every client-side route change; signals need tracked states
+
 // checkout: intent.trackConversion({ type: 'purchase', value: 49 });
 addEventListener('pagehide', () =>
   navigator.sendBeacon('/analytics/outcome', JSON.stringify(outcome.record())),
@@ -245,7 +247,7 @@ addEventListener('pagehide', () =>
 // server, warehouse job or notebook
 import { computeLift } from '@passiveintent/core/extensions';
 
-const r = computeLift(records, { experiment: 'exit-offer-v1', signal: 'exit_intent' });
+const r = computeLift(oneRecordPerVisitor, { experiment: 'exit-offer-v1' }); // intent-to-treat
 // r.treatment.rate, r.control.rate, r.absoluteLift, r.relativeLift,
 // r.ci95, r.pValue, r.sufficient, r.exposureRate
 ```
@@ -253,8 +255,9 @@ const r = computeLift(records, { experiment: 'exit-offer-v1', signal: 'exit_inte
 How it stays honest:
 
 - **Sticky assignment.** The holdout group is persisted under `<storageKey>:holdout`, so a visitor stays in one arm across page loads. Changing `percentage` re-draws.
-- **Eligibility in both arms.** In control the engine emits `holdout_suppressed` in place of each suppressed signal, so `signal: 'exit_intent'` (or `'hesitation_detected'`, and so on) compares only visitors who would have seen the intervention.
+- **Eligibility in both arms.** In control the engine emits `holdout_suppressed` in place of each suppressed signal, so `signal: 'hesitation_detected'` (for example) compares visitors who triggered it in either arm. This filter is applied after assignment, so use it only for a trigger the intervention cannot affect. `exit_intent` is not one if an earlier offer can make visitors convert before they try to leave; in that case leave `signal` unset.
 - **Intent-to-treat.** Treatment sessions count whether or not you actually showed something; `exposureRate` reports how often you did.
+- **One record per visitor.** The p-value and CI assume independent observations. Assignment is per visitor but records are per session, and they carry no identifier, so keep at most one record per visitor in your pipeline (or use cluster-robust inference) before calling `computeLift()`.
 - **`sufficient` is a floor, not a verdict.** It needs at least 30 sessions and 5 conversions per arm before the normal approximation means anything. Decide your sample size before looking, and don't stop the test the first time `pValue` dips under 0.05.
 
 Records hold no identifiers or state labels, but sending them is still an egress you disclose.

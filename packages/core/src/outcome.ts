@@ -195,7 +195,7 @@ export function createOutcomeRecorder(
         interventions: { ...interventions },
         converted: conversions > 0,
         conversions,
-        value: Math.round(value * 100) / 100,
+        value,
         bot,
         sessionMs: Math.round(now() - startedAt),
       };
@@ -229,8 +229,15 @@ export interface LiftOptions {
   /** Only include records with this experiment label. */
   experiment?: string;
   /**
-   * Only include sessions eligible for this signal (in both arms). Without it
-   * every session counts, which dilutes the effect but needs no eligibility.
+   * Only include sessions eligible for this signal (in both arms).
+   *
+   * This is a selection made **after** assignment, so it is only unbiased for
+   * a trigger the treatment cannot affect. If the intervention can change
+   * whether the signal fires (a visitor who converts after an earlier offer
+   * may never produce `exit_intent`), treatment loses sessions that control
+   * keeps and the lift can be over- or understated. When in doubt, leave
+   * `signal` unset: the unfiltered comparison is intent-to-treat and
+   * unbiased, only diluted.
    */
   signal?: OutcomeSignal;
   /**
@@ -247,6 +254,10 @@ export interface LiftOptions {
   minConversions?: number;
 }
 
+/**
+ * Result of `computeLift()`. Inference fields (`ci95`, `zScore`, `pValue`,
+ * `sufficient`) assume one independent record per visitor; see `computeLift`.
+ */
 export interface LiftResult {
   control: LiftArm;
   treatment: LiftArm;
@@ -285,13 +296,28 @@ function normalCdf(z: number): number {
   return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 
+function isCountMap(m: unknown): m is Record<string, number> {
+  if (m === null || typeof m !== 'object' || Array.isArray(m)) return false;
+  for (const c of Object.values(m as Record<string, unknown>)) {
+    if (typeof c !== 'number' || !Number.isFinite(c)) return false;
+  }
+  return true;
+}
+
+/** Strict check of every field `computeLift` reads. */
 function isRecord(r: unknown): r is OutcomeRecord {
   if (r === null || typeof r !== 'object') return false;
   const o = r as Partial<OutcomeRecord>;
   return (
     o.v === 1 &&
     (o.group === 'treatment' || o.group === 'control') &&
-    typeof o.converted === 'boolean'
+    typeof o.converted === 'boolean' &&
+    typeof o.bot === 'boolean' &&
+    (o.experiment === null || typeof o.experiment === 'string') &&
+    isCountMap(o.eligible) &&
+    isCountMap(o.interventions) &&
+    typeof o.value === 'number' &&
+    Number.isFinite(o.value)
   );
 }
 
@@ -300,7 +326,7 @@ function arm(sessions: number, converted: number, value: number): LiftArm {
     sessions,
     converted,
     rate: sessions > 0 ? converted / sessions : 0,
-    value: Math.round(value * 100) / 100,
+    value,
     valuePerSession: sessions > 0 ? value / sessions : 0,
   };
 }
@@ -308,10 +334,20 @@ function arm(sessions: number, converted: number, value: number): LiftArm {
 /**
  * Compare conversion between holdout arms.
  *
- * The comparison is intent-to-treat: every eligible treatment session counts,
- * whether or not the host actually showed an intervention. `exposureRate`
- * says how often it did. Malformed records are skipped, so this is safe to
- * run on records collected from browsers.
+ * The comparison is intent-to-treat: every treatment session counts, whether
+ * or not the host actually showed an intervention. `exposureRate` says how
+ * often it did. Records that fail a strict shape check are skipped and
+ * counted in `excluded.invalid`, so this is safe to run on records collected
+ * from browsers.
+ *
+ * **Unit of analysis.** The z-test, `ci95` and `sufficient` treat every record
+ * as an independent observation. Holdout assignment is per visitor, but the
+ * recorder emits one record per session, so a returning visitor contributes
+ * several correlated records to one arm and the standard error comes out too
+ * small. Records carry no identifier, so this function cannot deduplicate:
+ * pass at most one record per visitor (for example, the first or last
+ * session per visitor in your own pipeline), or use cluster-robust inference
+ * if you keep repeat sessions.
  */
 export function computeLift(records: readonly unknown[], options: LiftOptions = {}): LiftResult {
   const excludeBots = options.excludeBots !== false;
@@ -341,11 +377,11 @@ export function computeLift(records: readonly unknown[], options: LiftOptions = 
       excluded.bot += 1;
       continue;
     }
-    if (options.signal !== undefined && !((r.eligible?.[options.signal] ?? 0) > 0)) {
+    if (options.signal !== undefined && !((r.eligible[options.signal] ?? 0) > 0)) {
       excluded.ineligible += 1;
       continue;
     }
-    const value = typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : 0;
+    const value = r.value;
     if (r.group === 'control') {
       nC += 1;
       if (r.converted) xC += 1;
@@ -354,11 +390,11 @@ export function computeLift(records: readonly unknown[], options: LiftOptions = 
       nT += 1;
       if (r.converted) xT += 1;
       vT += value;
-      const shown = r.interventions ?? {};
+      const shown = r.interventions;
       const wasExposed =
         options.intervention !== undefined
           ? (shown[options.intervention] ?? 0) > 0
-          : Object.values(shown).some((c) => typeof c === 'number' && c > 0);
+          : Object.values(shown).some((c) => c > 0);
       if (wasExposed) exposed += 1;
     }
   }

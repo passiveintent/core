@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { IntentManager, MemoryStorageAdapter } from '../dist/src/index.js';
+import { IntentManager, MemoryStorageAdapter, createBrowserIntent } from '../dist/src/index.js';
 import { computeLift, createOutcomeRecorder } from '../dist/src/extensions.js';
 import { resolveAssignmentGroup } from '../dist/src/engine/holdout.js';
 import { AnomalyDispatcher } from '../dist/src/engine/anomaly-dispatcher.js';
@@ -75,14 +75,63 @@ test('holdout: 0% and 100% are deterministic and not persisted', () => {
   c.destroy();
 });
 
-test('holdout: corrupt or foreign stored values fall back to a fresh draw', () => {
-  for (const bad of ['not json', '{"g":"maybe","p":50}', '{"g":"control"}', '[]']) {
+test('holdout: foreign or corrupt stored values are never overwritten', () => {
+  for (const bad of ['not json', '{"g":"maybe","p":50}', '{"g":"control"}', '[]', 'null']) {
     const storage = new MemoryStorageAdapter();
     storage.setItem(KEY, bad);
     const r = resolveAssignmentGroup(storage, KEY, 50, true, () => 0.1);
     assert.equal(r.group, 'control', bad);
-    assert.deepEqual(JSON.parse(r.toPersist), { g: 'control', p: 50 });
+    assert.equal(r.toPersist, null, bad);
   }
+});
+
+test('holdout: another manager graph under the holdout key survives', () => {
+  const storage = new MemoryStorageAdapter();
+  const other = new IntentManager({ storage, storageKey: 'shop:holdout', botProtection: false });
+  other.track('/a');
+  other.track('/b');
+  other.flushNow();
+  other.destroy();
+  const graph = storage.getItem('shop:holdout');
+  assert.ok(graph);
+  const m = manager(storage, { percentage: 50 }, { storageKey: 'shop' });
+  m.destroy();
+  assert.equal(storage.getItem('shop:holdout'), graph);
+});
+
+test('holdout: NaN percentage behaves as 0 and is not persisted', () => {
+  const storage = new MemoryStorageAdapter();
+  assert.deepEqual(resolveAssignmentGroup(storage, KEY, NaN, true), {
+    group: 'treatment',
+    toPersist: null,
+  });
+  const m = manager(storage, { percentage: NaN });
+  assert.equal(m.getTelemetry().assignmentGroup, 'treatment');
+  assert.equal(storage.getItem(KEY), null);
+  m.destroy();
+});
+
+test('holdout: a read failure is reported as STORAGE_READ and still persists a fresh draw', () => {
+  const errors = [];
+  const writes = new Map();
+  const storage = {
+    getItem(k) {
+      if (k === KEY) throw new Error('denied');
+      return null;
+    },
+    setItem(k, v) {
+      writes.set(k, v);
+    },
+  };
+  const m = new IntentManager({
+    storage,
+    botProtection: false,
+    holdoutConfig: { percentage: 50 },
+    onError: (e) => errors.push(e),
+  });
+  assert.ok(errors.some((e) => e.code === 'STORAGE_READ' && e.message.includes('holdout')));
+  assert.equal(JSON.parse(writes.get(KEY)).g, m.getTelemetry().assignmentGroup);
+  m.destroy();
 });
 
 test('holdout: a throwing storage adapter does not break construction', () => {
@@ -144,6 +193,77 @@ test('holdout: createAsync reads and writes the assignment through asyncStorage'
     p: 30,
   });
   b.destroy();
+});
+
+function makeAsyncStorage(initial = [], { delayMs = 0, failHoldoutRead = false } = {}) {
+  const map = new Map(initial);
+  const reads = [];
+  const wait = () => new Promise((r) => setTimeout(r, delayMs));
+  return {
+    map,
+    reads,
+    async getItem(k) {
+      reads.push(k);
+      await wait();
+      if (failHoldoutRead && k.endsWith(':holdout')) throw new Error('denied');
+      return map.has(k) ? map.get(k) : null;
+    },
+    async setItem(k, v) {
+      await wait();
+      map.set(k, v);
+    },
+  };
+}
+
+test('holdout: concurrent createAsync calls land in the same arm', async () => {
+  for (let trial = 0; trial < 10; trial += 1) {
+    const asyncStorage = makeAsyncStorage([], { delayMs: 2 });
+    const cfg = { asyncStorage, botProtection: false, holdoutConfig: { percentage: 50 } };
+    const ms = await Promise.all([1, 2, 3, 4].map(() => IntentManager.createAsync(cfg)));
+    const groups = new Set(ms.map((m) => m.getTelemetry().assignmentGroup));
+    assert.equal(groups.size, 1);
+    assert.equal(JSON.parse(asyncStorage.map.get(KEY)).g, [...groups][0]);
+    for (const m of ms) m.destroy();
+  }
+});
+
+test('holdout: createAsync skips the holdout read when it is not used', async () => {
+  for (const holdoutConfig of [
+    { percentage: 50, sticky: false },
+    { percentage: 0 },
+    { percentage: 100 },
+    undefined,
+  ]) {
+    const asyncStorage = makeAsyncStorage();
+    const m = await IntentManager.createAsync({
+      asyncStorage,
+      botProtection: false,
+      holdoutConfig,
+    });
+    assert.deepEqual(asyncStorage.reads, ['passive-intent']);
+    assert.equal(asyncStorage.map.has(KEY), false);
+    m.destroy();
+  }
+});
+
+test('holdout: createAsync reports a failed holdout read and persists a fresh draw', async () => {
+  const errors = [];
+  const asyncStorage = makeAsyncStorage([], { failHoldoutRead: true });
+  const m = await IntentManager.createAsync({
+    asyncStorage,
+    botProtection: false,
+    holdoutConfig: { percentage: 50 },
+    onError: (e) => errors.push(e),
+  });
+  assert.ok(errors.some((e) => e.code === 'STORAGE_READ'));
+  assert.equal(JSON.parse(asyncStorage.map.get(KEY)).g, m.getTelemetry().assignmentGroup);
+  m.destroy();
+});
+
+test('holdout: createBrowserIntent forwards holdoutConfig', () => {
+  const m = createBrowserIntent({ holdoutConfig: { percentage: 100 } });
+  assert.equal(m.getTelemetry().assignmentGroup, 'control');
+  m.destroy();
 });
 
 /* ── holdout_suppressed ─────────────────────────────────────────────────── */
@@ -250,8 +370,8 @@ test('outcome: treatment counts real signals, interventions and conversions', ()
   src.emit('holdout_suppressed', { kind: 'high_entropy', state: '/c' }); // ignored in treatment
   rec.shown('exit_offer');
   rec.shown('');
-  src.emit('conversion', { type: 'purchase', value: 19.99 });
-  src.emit('conversion', { type: 'purchase', value: 10.01 });
+  src.emit('conversion', { type: 'purchase', value: 20 });
+  src.emit('conversion', { type: 'purchase', value: 10 });
   src.emit('conversion', { type: 'signup' });
   clock = 4200;
 
@@ -375,13 +495,15 @@ test('computeLift: skips invalid, bot and other-experiment records', () => {
     'x',
     { v: 2, group: 'control', converted: true },
     { v: 1, group: 'other', converted: true },
+    { v: 1, group: 'treatment', converted: true },
+    rec('treatment', true, { interventions: { offer: '1' } }),
     rec('control', true, { bot: true }),
     rec('treatment', true, { experiment: 'b' }),
     rec('control', false, { experiment: 'a' }),
     rec('treatment', true, { experiment: 'a' }),
   ];
   const r = computeLift(records, { experiment: 'a' });
-  assert.deepEqual(r.excluded, { invalid: 4, experiment: 2, bot: 0, ineligible: 0 });
+  assert.deepEqual(r.excluded, { invalid: 6, experiment: 2, bot: 0, ineligible: 0 });
   assert.equal(r.control.sessions + r.treatment.sessions, 2);
 
   const withBots = computeLift(records, { excludeBots: false });
@@ -423,4 +545,15 @@ test('computeLift: empty and degenerate inputs are safe', () => {
     }).sufficient,
     true,
   );
+});
+
+test('computeLift and the recorder keep conversion value precision', () => {
+  const src = fakeSource('treatment');
+  const recorder = createOutcomeRecorder(src);
+  src.emit('conversion', { type: 'micro', value: 0.001 });
+  const record = recorder.record();
+  assert.equal(record.value, 0.001);
+  const r = computeLift([record]);
+  assert.equal(r.treatment.value, 0.001);
+  assert.equal(r.treatment.valuePerSession, 0.001);
 });

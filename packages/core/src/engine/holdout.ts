@@ -19,17 +19,40 @@ interface StoredAssignment {
   p: number;
 }
 
-function parseStored(raw: string | null): StoredAssignment | null {
-  if (!raw) return null;
+/** `null` = nothing stored; `'foreign'` = something else lives under the key. */
+function parseStored(raw: string | null): StoredAssignment | 'foreign' | null {
+  if (raw === null || raw === undefined) return null;
   try {
-    const v = JSON.parse(raw) as Partial<StoredAssignment>;
-    if ((v.g === 'treatment' || v.g === 'control') && typeof v.p === 'number') {
+    const v = JSON.parse(raw) as Partial<StoredAssignment> | null;
+    if (
+      v !== null &&
+      typeof v === 'object' &&
+      (v.g === 'treatment' || v.g === 'control') &&
+      typeof v.p === 'number' &&
+      Number.isFinite(v.p)
+    ) {
       return { g: v.g, p: v.p };
     }
   } catch {
-    /* not ours or corrupt: fall through to a fresh draw */
+    /* not JSON */
   }
-  return null;
+  return 'foreign';
+}
+
+/**
+ * `true` when `resolveAssignmentGroup` would read storage for these settings:
+ * a sticky, fractional (0 < percentage < 100) holdout.
+ */
+export function holdoutUsesStorage(percentage: number, sticky: boolean): boolean {
+  return sticky && percentage > 0 && percentage < 100;
+}
+
+export interface ResolvedAssignment {
+  group: AssignmentGroup;
+  /** Serialized assignment to write under the holdout key, or `null`. */
+  toPersist: string | null;
+  /** Set when reading the stored assignment threw. */
+  readError?: unknown;
 }
 
 /**
@@ -41,11 +64,17 @@ function parseStored(raw: string | null): StoredAssignment | null {
  * persisted under `<storageKey>:holdout` and reused while the holdout
  * percentage is unchanged. Changing the percentage re-draws.
  *
- * Only fractional holdouts (0 < percentage < 100) are persisted; 0 and 100
- * are deterministic. Storage failures fall back to a fresh draw and never
- * throw.
+ * Only fractional holdouts (0 < percentage < 100) are read or persisted; 0
+ * and 100 are deterministic and leave any stored assignment untouched, so
+ * returning to the same fractional percentage keeps each visitor's arm.
+ * `NaN` is treated as 0.
  *
- * @returns the group plus the serialized value to write, if any.
+ * A value under the key that is not a holdout record (for example another
+ * manager's graph whose `storageKey` happens to end in `:holdout`) is never
+ * overwritten: the group is drawn for this instance only.
+ *
+ * Read failures fall back to a fresh draw and are returned as `readError`;
+ * this function never throws.
  */
 export function resolveAssignmentGroup(
   storage: StorageAdapter,
@@ -53,21 +82,21 @@ export function resolveAssignmentGroup(
   percentage: number,
   sticky: boolean,
   random: () => number = Math.random,
-): { group: AssignmentGroup; toPersist: string | null } {
-  if (percentage <= 0) return { group: 'treatment', toPersist: null };
-  if (percentage >= 100) return { group: 'control', toPersist: null };
+): ResolvedAssignment {
+  const pct = Number.isNaN(percentage) ? 0 : percentage;
+  if (pct <= 0) return { group: 'treatment', toPersist: null };
+  if (pct >= 100) return { group: 'control', toPersist: null };
 
-  if (sticky) {
-    let stored: StoredAssignment | null = null;
-    try {
-      stored = parseStored(storage.getItem(key));
-    } catch {
-      stored = null;
-    }
-    if (stored && stored.p === percentage) return { group: stored.g, toPersist: null };
+  const group: AssignmentGroup = random() * 100 < pct ? 'control' : 'treatment';
+  if (!sticky) return { group, toPersist: null };
+
+  let stored: StoredAssignment | 'foreign' | null;
+  try {
+    stored = parseStored(storage.getItem(key));
+  } catch (err) {
+    return { group, toPersist: JSON.stringify({ g: group, p: pct }), readError: err };
   }
-
-  const group: AssignmentGroup = random() * 100 < percentage ? 'control' : 'treatment';
-  const toPersist = sticky ? JSON.stringify({ g: group, p: percentage }) : null;
-  return { group, toPersist };
+  if (stored === 'foreign') return { group, toPersist: null };
+  if (stored !== null && stored.p === pct) return { group: stored.g, toPersist: null };
+  return { group, toPersist: JSON.stringify({ g: group, p: pct }) };
 }

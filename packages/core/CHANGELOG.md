@@ -14,6 +14,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Unified default storage key.** `IntentManager`, `IntentEngine`, `createBrowserIntent()` and `IntentManager.createAsync()` now all default to `'passive-intent'`. `createBrowserIntent()` and `IntentEngine` previously defaulted to `'passive-intent-engine'`. **Upgrade path:** when the default key is in use and nothing is stored under it, the engine reads the legacy `'passive-intent-engine'` key once and writes under `'passive-intent'` on the next persist, so existing installs keep their learned graph. Custom `storageKey` values are unaffected.
+- **BREAKING (behavioral): `predictNextStates()` fails closed without a sanitizer.** Calling it without a `sanitize` predicate now returns `[]` and reports a `VALIDATION` error via `onError`, instead of returning unfiltered candidates. A sanitizer that throws excludes that candidate. Pass an allowlist predicate, e.g. `predictNextStates(0.3, (s) => SAFE_ROUTES.has(s))`.
+- State normalization and validation are shared between `IntentManager` and `IntentEngine`.
+
+### Added
+
+- `@passiveintent/core/plugins/web` subpath export for the browser microkernel adapters.
+
 ## [1.3.1] - 2026-04-16
 
 ### Changed

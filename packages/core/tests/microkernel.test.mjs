@@ -24,9 +24,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { IntentEngine } from '../dist/src/engine/intent-engine.js';
-import { ContinuousGraphModel } from '../dist/src/plugins/web/ContinuousGraphModel.js';
-import { LocalStorageAdapter } from '../dist/src/plugins/web/LocalStorageAdapter.js';
-import { MouseKinematicsAdapter } from '../dist/src/plugins/web/MouseKinematicsAdapter.js';
+import {
+  ContinuousGraphModel,
+  LocalStorageAdapter,
+  MouseKinematicsAdapter,
+} from '../dist/src/plugins/web/index.js';
 import { createBrowserIntent } from '../dist/src/factory.js';
 
 // ---------------------------------------------------------------------------
@@ -97,7 +99,7 @@ function makeModel({
 function makePersistence({ stored = null, throwOnSave = false } = {}) {
   const calls = { load: 0, save: /** @type {string[]} */ ([]) };
   const store = new Map();
-  if (stored !== null) store.set('passive-intent-engine', stored);
+  if (stored !== null) store.set('passive-intent', stored);
   return {
     persistence: {
       load(key) {
@@ -227,9 +229,59 @@ function makeEngine(opts = {}) {
 // Section 1 — IntentEngine: construction-time adapter wiring
 // ===========================================================================
 
-test('IntentEngine construction: calls persistence.load() exactly once', () => {
-  const { persistCalls } = makeEngine();
+test('IntentEngine construction: calls persistence.load() exactly once when data exists', () => {
+  const { persistCalls } = makeEngine({ persistence: { stored: '{}' } });
   assert.equal(persistCalls.load, 1);
+});
+
+test('IntentEngine construction: falls back to the legacy default key once when the default key is empty', () => {
+  const { model, calls: modelCalls } = makeModel();
+  const { lifecycle } = makeLifecycle();
+  const legacyPayload = '{"legacy":true}';
+  const loads = [];
+  const saves = [];
+  const engine = new IntentEngine({
+    stateModel: model,
+    persistence: {
+      load(key) {
+        loads.push(key);
+        return key === 'passive-intent-engine' ? legacyPayload : null;
+      },
+      save(key) {
+        saves.push(key);
+      },
+    },
+    lifecycle,
+  });
+  assert.deepEqual(loads, ['passive-intent', 'passive-intent-engine']);
+  assert.deepEqual(modelCalls.restore, [legacyPayload]);
+  engine.track('/a');
+  engine.track('/b');
+  engine.destroy();
+  assert.ok(saves.length > 0, 'expected a persist on destroy');
+  assert.ok(
+    saves.every((k) => k === 'passive-intent'),
+    `migrated data must be written under the new default key, got ${saves}`,
+  );
+});
+
+test('IntentEngine construction: does not consult the legacy key when a custom storageKey is set', () => {
+  const { model } = makeModel();
+  const { lifecycle } = makeLifecycle();
+  const loads = [];
+  new IntentEngine({
+    stateModel: model,
+    persistence: {
+      load(key) {
+        loads.push(key);
+        return null;
+      },
+      save() {},
+    },
+    lifecycle,
+    storageKey: 'my-app',
+  });
+  assert.deepEqual(loads, ['my-app']);
 });
 
 test('IntentEngine construction: calls stateModel.restore() with the persisted payload', () => {

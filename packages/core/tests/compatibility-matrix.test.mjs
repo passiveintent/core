@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   BrowserStorageAdapter,
   BrowserTimerAdapter,
+  createBrowserIntent,
   IntentManager,
   MemoryStorageAdapter,
 } from '../dist/src/index.js';
@@ -236,4 +237,37 @@ test('IntentManager runs with custom storage+manual timer adapters (runtime matr
   );
   timer.advance(11);
   assert.ok(storage.getItem('compat-matrix'));
+});
+
+test('createBrowserIntent() keeps the graph saved under the pre-unification default key', () => {
+  const originalWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    // Simulate a previous release that persisted under 'passive-intent-engine'.
+    const old = createBrowserIntent({ storageKey: 'passive-intent-engine' });
+    old.track('/home');
+    old.track('/pricing');
+    old.flushNow();
+    old.destroy();
+    assert.ok(store.get('passiveintent:passive-intent-engine'), 'precondition: legacy payload');
+
+    // Upgraded release: default key.
+    const upgraded = createBrowserIntent();
+    assert.ok(upgraded.hasSeen('/pricing'), 'learned graph must survive the upgrade');
+    upgraded.track('/home');
+    upgraded.track('/signup');
+    upgraded.flushNow();
+    assert.ok(store.get('passiveintent:passive-intent'), 'next persist uses the new key');
+    upgraded.destroy();
+  } finally {
+    if (originalWindow !== undefined) globalThis.window = originalWindow;
+    else delete globalThis.window;
+  }
 });

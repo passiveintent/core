@@ -57,6 +57,8 @@ export interface ResolvedIntentManagerOptions {
   /* ── Holdout ───────────────────────────────────────────────────────────── */
   /** Clamped to [0, 100]. */
   holdoutPercent: number;
+  /** Persist the holdout assignment across engine instances. Default `true`. */
+  holdoutSticky: boolean;
 
   /* ── Graph config (merged from top-level aliases + nested graph) ──────── */
   graphConfig: MarkovGraphConfig;
@@ -88,6 +90,15 @@ export interface ResolvedIntentManagerOptions {
 }
 
 /**
+ * Clamp a holdout percentage to [0, 100]. `NaN` and non-numbers become `0`
+ * (always treatment); `±Infinity` clamp to the nearest bound.
+ */
+export function normalizeHoldoutPercent(raw: unknown): number {
+  if (typeof raw !== 'number' || Number.isNaN(raw)) return 0;
+  return Math.min(100, Math.max(0, raw));
+}
+
+/**
  * Pure function that normalizes an external `IntentManagerConfig` into a
  * fully-resolved `ResolvedIntentManagerOptions`.
  *
@@ -115,10 +126,8 @@ export function buildIntentManagerOptions(
   const crossTabSync = config.crossTabSync === true;
 
   // ── Holdout — clamped to [0, 100] ──────────────────────────────────────
-  const rawHoldoutPct = config.holdoutConfig?.percentage;
-  const holdoutPercent = Number.isFinite(rawHoldoutPct)
-    ? Math.min(100, Math.max(0, rawHoldoutPct as number))
-    : (rawHoldoutPct ?? 0);
+  const holdoutPercent = normalizeHoldoutPercent(config.holdoutConfig?.percentage);
+  const holdoutSticky = config.holdoutConfig?.sticky !== false;
 
   // ── Merge top-level convenience aliases into the nested graph config ────
   // Top-level fields take precedence when both are supplied.
@@ -210,6 +219,7 @@ export function buildIntentManagerOptions(
     dwellTimeEnabled,
     crossTabSync,
     holdoutPercent,
+    holdoutSticky,
     graphConfig,
     trajectorySmoothingEpsilon,
     storageKey,

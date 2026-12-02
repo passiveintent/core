@@ -172,6 +172,14 @@ export class AnomalyDispatcher {
         default:
           assertNever(decision);
       }
+    } else {
+      this.emitter.emit('holdout_suppressed', {
+        kind: decision.kind,
+        state:
+          decision.kind === 'trajectory_anomaly'
+            ? decision.payload.stateTo
+            : decision.payload.state,
+      });
     }
 
     // ── Hesitation correlation bookkeeping ────────────────────────────────────
@@ -207,6 +215,11 @@ export class AnomalyDispatcher {
         state: this.lastDwellAnomalyState,
         trajectoryZScore: this.lastTrajectoryAnomalyZScore,
         dwellZScore: this.lastDwellAnomalyZScore,
+      });
+    } else {
+      this.emitter.emit('holdout_suppressed', {
+        kind: 'hesitation_detected',
+        state: this.lastDwellAnomalyState,
       });
     }
   }

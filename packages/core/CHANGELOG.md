@@ -21,6 +21,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Unified default storage key.** `IntentManager`, `IntentEngine`, `createBrowserIntent()` and `IntentManager.createAsync()` now all default to `'passive-intent'`. `createBrowserIntent()` and `IntentEngine` previously defaulted to `'passive-intent-engine'`. **Upgrade path:** when the default key is in use and nothing is stored under it, the engine reads the legacy `'passive-intent-engine'` key once and writes under `'passive-intent'` on the next persist, so existing installs keep their learned graph. Custom `storageKey` values are unaffected.
 - **BREAKING (behavioral): `predictNextStates()` fails closed without a sanitizer.** Calling it without a `sanitize` predicate now returns `[]` and reports a `VALIDATION` error via `onError`, instead of returning unfiltered candidates. A sanitizer that throws excludes that candidate. Pass an allowlist predicate, e.g. `predictNextStates(0.3, (s) => SAFE_ROUTES.has(s))`.
 - State normalization and validation are shared between `IntentManager` and `IntentEngine`.
+- **Holdout assignment is sticky by default.** `holdoutConfig` groups were drawn per engine instance, so in a multi-page app one visitor was re-assigned on every page load and saw both arms, which biases lift measurement. The group is now persisted under `<storageKey>:holdout` and reused while `percentage` is unchanged (changing it re-draws). `createAsync()` reads and writes it through `asyncStorage`. With the default in-memory storage the group is still per instance. Opt out with `holdoutConfig: { percentage, sticky: false }`. A non-holdout value already stored under that key is never overwritten. `createBrowserIntent()` now accepts `holdoutConfig` (it was previously dropped).
+- `holdoutConfig.percentage: NaN` now normalizes to `0` (always treatment) instead of passing through as `NaN`; `±Infinity` clamps to `0`/`100`.
 
 ### Added
 
@@ -29,6 +31,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **`@passiveintent/core/extensions` entry point** (opt-in, so the main bundle is unchanged) with:
   - **`enableSpeculativeNavigation(intent, options)`**: writes allowlisted next-route predictions into a `<script type="speculationrules">` element on every `state_change`, falling back to `<link rel="prefetch">`. It requires an allowlist, defaults to `prefetch` with `moderate` eagerness, skips templated labels unless `toUrl` is given, emits only same-origin URLs, and is SSR-safe.
   - **`createSessionContextRecorder(intent, options)`**: a rolling session summary (`currentState`, `trajectory`, allowlisted `likelyNext`, `recentSignals`, derived `friction`, `botSuspected`) with `toPrompt()` for LLM prompts. It transmits nothing.
+  - **`createOutcomeRecorder(intent, { experiment })`**: an anonymous per-session outcome record (signal eligibility, interventions shown, conversions and value, bot flag) for holdout lift measurement, plus `shouldIntervene()` for gating interventions on signals the holdout does not suppress. It transmits nothing.
+  - **`computeLift(records, options)`**: a pure, DOM-free comparison of holdout arms: per-arm conversion rate and value, absolute and relative lift, 95% confidence interval, two-proportion z-test p-value and a `sufficient` flag. It can match on eligibility for one signal, compares intent-to-treat, reports `exposureRate`, and skips malformed or bot records.
+- **`holdout_suppressed` event**: emitted only in the control group, in place of each suppressed `high_entropy`, `trajectory_anomaly`, `dwell_time_anomaly` or `hesitation_detected`, with `{ kind, state }`. It lets control sessions be counted as eligible without seeing an intervention.
 
 ### Fixed
 

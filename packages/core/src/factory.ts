@@ -128,6 +128,11 @@ export interface BrowserConfig {
    * ```
    */
   onError?: (error: { code: string; message: string }) => void;
+  /**
+   * Local A/B holdout. See `IntentManagerConfig.holdoutConfig`. The assignment
+   * is sticky per visitor by default (persisted in `localStorage`).
+   */
+  holdoutConfig?: { percentage: number; sticky?: boolean };
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,5 +183,6 @@ export function createBrowserIntent(config: BrowserConfig = {}): IntentManager {
     bloom: config.bloom,
     stateNormalizer: config.stateNormalizer,
     onError: config.onError,
+    holdoutConfig: config.holdoutConfig,
   });
 }

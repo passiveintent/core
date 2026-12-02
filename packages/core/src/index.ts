@@ -71,6 +71,7 @@ export type {
   UserIdlePayload,
   UserResumedPayload,
   ExitIntentPayload,
+  HoldoutSuppressedPayload,
   ConversionPayload,
   PassiveIntentTelemetry,
   BloomFilterConfig,

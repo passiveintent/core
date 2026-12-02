@@ -22,10 +22,11 @@ import type {
   IntentManagerConfig,
 } from '../types/events.js';
 import { MAX_WINDOW_LENGTH } from './constants.js';
-import { buildIntentManagerOptions } from './config-normalizer.js';
+import { buildIntentManagerOptions, normalizeHoldoutPercent } from './config-normalizer.js';
 import { EventEmitter } from './event-emitter.js';
 import { SignalEngine } from './signal-engine.js';
 import { PersistenceCoordinator } from './persistence-coordinator.js';
+import { HOLDOUT_KEY_SUFFIX, holdoutUsesStorage, resolveAssignmentGroup } from './holdout.js';
 import { LifecycleCoordinator } from './lifecycle-coordinator.js';
 import type { EnginePolicy } from './policies/engine-policy.js';
 import { DwellTimePolicy } from './policies/dwell-time-policy.js';
@@ -98,15 +99,43 @@ export class IntentManager {
         ? crypto.randomUUID()
         : Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 
-    // A/B holdout assignment: randomly place the session in 'control' or 'treatment'.
-    this.assignmentGroup = Math.random() * 100 < opts.holdoutPercent ? 'control' : 'treatment';
+    const storage: StorageAdapter = config.storage ?? new MemoryStorageAdapter();
+
+    // A/B holdout assignment. Sticky by default: reused from storage while the
+    // holdout percentage is unchanged, so one visitor stays in one arm.
+    const holdoutKey = opts.storageKey + HOLDOUT_KEY_SUFFIX;
+    const holdout = resolveAssignmentGroup(
+      storage,
+      holdoutKey,
+      opts.holdoutPercent,
+      opts.holdoutSticky,
+    );
+    this.assignmentGroup = holdout.group;
+    if ('readError' in holdout) {
+      this.onError?.({
+        code: 'STORAGE_READ',
+        message: 'IntentManager: failed to read holdout assignment; drew a fresh one',
+        originalError: holdout.readError,
+      });
+    }
+    if (holdout.toPersist !== null) {
+      try {
+        storage.setItem(holdoutKey, holdout.toPersist);
+      } catch (err) {
+        this.onError?.({
+          code: 'STORAGE_WRITE',
+          message: 'IntentManager: failed to persist holdout assignment',
+          originalError: err,
+        });
+      }
+    }
 
     // ── PersistenceCoordinator (restore on construction) ──────────────────────
     const persistenceCoordinator = new PersistenceCoordinator({
       storageKey: opts.storageKey,
       persistDebounceMs: opts.persistDebounceMs,
       persistThrottleMs: opts.persistThrottleMs,
-      storage: config.storage ?? new MemoryStorageAdapter(),
+      storage,
       asyncStorage: config.asyncStorage ?? null,
       timer: this.timer,
       onError: config.onError,
@@ -289,19 +318,28 @@ export class IntentManager {
     // incurring a second full normalization pass.
     const storageKey = config.storageKey ?? DEFAULT_STORAGE_KEY;
     // Await the single I/O call up-front so the constructor stays synchronous.
-    const raw = await config.asyncStorage.getItem(storageKey);
+    const asyncStorage = config.asyncStorage;
+    const holdoutKey = storageKey + HOLDOUT_KEY_SUFFIX;
+    const holdoutPercent = normalizeHoldoutPercent(config.holdoutConfig?.percentage);
+    const sticky = config.holdoutConfig?.sticky !== false;
+    const [raw, rawHoldout] = await Promise.all([
+      asyncStorage.getItem(storageKey),
+      holdoutUsesStorage(holdoutPercent, sticky)
+        ? preloadHoldout(asyncStorage, holdoutKey, holdoutPercent, config.onError)
+        : Promise.resolve(null),
+    ]);
 
-    // Build a minimal sync bridge that serves the pre-read payload to restore()
-    // and is otherwise a no-op for setItem (async writes go through asyncStorage
-    // inside persist()).
+    // Build a minimal sync bridge that serves the pre-read values to the
+    // constructor. Writes are a no-op here: graph writes go through
+    // asyncStorage inside persist(), and the holdout assignment was already
+    // written by preloadHoldout().
     // Note: `storage` is explicitly omitted from the spread so that if the
     // caller also set `config.storage`, we don't inadvertently trigger the
     // "both adapters provided" warning in the constructor.
     const preloadBridge: StorageAdapter = {
-      // getItem is invoked exactly once — by restore() in the constructor.
-      getItem: () => raw,
+      getItem: (key) => (key === storageKey ? raw : key === holdoutKey ? rawHoldout : null),
       setItem: () => {
-        /* writes handled async in persist() */
+        /* see above */
       },
     };
     const { storage: _omit, ...restConfig } = config;
@@ -699,4 +737,94 @@ export class IntentManager {
       serializedGraphBytes: this.benchmark.serializedSizeBytes(serialized),
     });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Async holdout preload                                              */
+/* ------------------------------------------------------------------ */
+
+/** In-flight holdout resolutions, so concurrent createAsync() calls agree. */
+interface InflightHoldout {
+  percentage: number;
+  promise: Promise<string | null>;
+}
+const inflightHoldout = new WeakMap<AsyncStorageAdapter, Map<string, InflightHoldout>>();
+
+/**
+ * Read the stored holdout assignment, drawing and writing one when missing.
+ * Resolves to the raw value the constructor should see under the holdout key.
+ * Concurrent calls for the same adapter, key and percentage share one
+ * resolution, so engines created at once land in the same arm; a call with a
+ * different percentage is serialized after it. Never rejects.
+ */
+function preloadHoldout(
+  asyncStorage: AsyncStorageAdapter,
+  key: string,
+  percentage: number,
+  onError: IntentManagerConfig['onError'],
+): Promise<string | null> {
+  let existing = inflightHoldout.get(asyncStorage);
+  if (!existing) {
+    existing = new Map();
+    inflightHoldout.set(asyncStorage, existing);
+  }
+  const byKey = existing;
+  const pending = byKey.get(key);
+  // Same percentage: share the resolution. Different percentage: run after it,
+  // so this call re-reads the stored record and persists its own draw.
+  if (pending && pending.percentage === percentage) return pending.promise;
+
+  const report = (code: 'STORAGE_READ' | 'STORAGE_WRITE', message: string, err: unknown) => {
+    try {
+      onError?.({ code, message, originalError: err });
+    } catch {
+      /* a throwing onError must not break initialization */
+    }
+  };
+
+  const run = async (): Promise<string | null> => {
+    let raw: string | null = null;
+    let failed = false;
+    let readErr: unknown;
+    try {
+      raw = await asyncStorage.getItem(key);
+    } catch (err) {
+      failed = true;
+      readErr = err;
+    }
+    const resolved = resolveAssignmentGroup(
+      {
+        getItem: () => {
+          if (failed) throw readErr;
+          return raw;
+        },
+        setItem: () => {},
+      },
+      key,
+      percentage,
+      true,
+    );
+    if ('readError' in resolved) {
+      report(
+        'STORAGE_READ',
+        'IntentManager: failed to read holdout assignment; drew a fresh one',
+        readErr,
+      );
+    }
+    if (resolved.toPersist === null) return raw;
+    try {
+      await asyncStorage.setItem(key, resolved.toPersist);
+    } catch (err) {
+      report('STORAGE_WRITE', 'IntentManager: failed to persist holdout assignment', err);
+    }
+    return resolved.toPersist;
+  };
+
+  const promise = pending ? pending.promise.then(run) : run();
+  const entry: InflightHoldout = { percentage, promise };
+  byKey.set(key, entry);
+  void promise.then(() => {
+    if (byKey.get(key) === entry) byKey.delete(key);
+  });
+  return promise;
 }

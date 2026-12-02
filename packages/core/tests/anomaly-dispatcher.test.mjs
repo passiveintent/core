@@ -171,7 +171,7 @@ test('dispatcher: emits dwell_time_anomaly for DwellDecision in treatment group'
   assert.equal(emitter.calls[0].event, 'dwell_time_anomaly');
 });
 
-test('dispatcher: control group suppresses all emissions but still counts anomalies', () => {
+test('dispatcher: control group suppresses signals, emits holdout_suppressed, still counts anomalies', () => {
   const { dispatcher, emitter } = makeDispatcher({ assignmentGroup: 'control' });
 
   dispatcher.dispatch({
@@ -191,8 +191,13 @@ test('dispatcher: control group suppresses all emissions but still counts anomal
     },
   });
 
-  // No events emitted to the emitter — holdout suppression in effect.
-  assert.equal(emitter.calls.length, 0);
+  // Real signals are suppressed; only eligibility markers are emitted.
+  assert.deepEqual(
+    emitter.calls.map((c) => c.event),
+    ['holdout_suppressed', 'holdout_suppressed'],
+  );
+  assert.deepEqual(emitter.calls[0].payload, { kind: 'high_entropy', state: '/s' });
+  assert.deepEqual(emitter.calls[1].payload, { kind: 'trajectory_anomaly', state: '/b' });
   // But anomalies are counted toward telemetry.
   assert.equal(dispatcher.anomaliesFired, 2);
 });

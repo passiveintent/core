@@ -35,6 +35,8 @@ import {
   MouseKinematicsAdapter,
 } from '@passiveintent/core/plugins/web';
 import {
+  computeLift,
+  createOutcomeRecorder,
   createSessionContextRecorder,
   enableSpeculativeNavigation,
 } from '@passiveintent/core/extensions';
@@ -57,6 +59,11 @@ m.track('home');
 m.track('search');
 if (ctx.get().currentState !== 'search') {
   throw new Error('extensions smoke validation failed');
+}
+const outcome = createOutcomeRecorder(m);
+m.trackConversion({ type: 'purchase', value: 1 });
+if (!outcome.record().converted || computeLift([outcome.record()]).treatment.sessions !== 1) {
+  throw new Error('outcome smoke validation failed');
 }
 if (!b.check('home') || g.getProbability('home', 'search') <= 0) {
   throw new Error('Package smoke validation failed');

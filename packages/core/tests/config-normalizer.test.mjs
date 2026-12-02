@@ -195,11 +195,20 @@ test('holdoutPercent boundary: 100 passes through', () => {
   assert.equal(opts.holdoutPercent, 100);
 });
 
-test('holdoutPercent passes through NaN unchanged', () => {
+test('holdoutPercent: NaN normalizes to 0 (always treatment)', () => {
   const opts = buildIntentManagerOptions({ holdoutConfig: { percentage: NaN } });
-  // Number.isFinite(NaN) is false, so the else branch runs: rawHoldoutPct ?? 0.
-  // NaN ?? 0 is NaN (nullish coalescing does not coerce NaN), so NaN passes through.
-  assert.ok(Number.isNaN(opts.holdoutPercent));
+  assert.equal(opts.holdoutPercent, 0);
+});
+
+test('holdoutPercent: Infinity clamps to 100, -Infinity to 0', () => {
+  assert.equal(
+    buildIntentManagerOptions({ holdoutConfig: { percentage: Infinity } }).holdoutPercent,
+    100,
+  );
+  assert.equal(
+    buildIntentManagerOptions({ holdoutConfig: { percentage: -Infinity } }).holdoutPercent,
+    0,
+  );
 });
 
 // ─── debounce / throttle defaults ────────────────────────────────────────────

@@ -50,6 +50,11 @@ export { BroadcastSync, MAX_STATE_LENGTH } from './sync/broadcast-sync.js';
 
 /* ---- Utils ---- */
 export { normalizeRouteState } from './utils/route-normalizer.js';
+export { createRouteTemplateNormalizer } from './utils/route-templates.js';
+export type { RouteTemplateNormalizerOptions } from './utils/route-templates.js';
+
+/* Speculative navigation and session context live in the opt-in
+ * `@passiveintent/core/extensions` entry point to keep this bundle small. */
 
 /* ---- Event & config types ---- */
 export type {

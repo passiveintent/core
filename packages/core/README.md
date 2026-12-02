@@ -20,7 +20,7 @@ _(Under the hood, it uses a highly-optimized sparse Markov graph and Bloom filte
 
 ## Why PassiveIntent?
 
-- **No Cookie Banners Required in the Default Path:** 100% local execution. No network requests, no PII sent to servers. Designed to help you meet GDPR and CCPA requirements when used with appropriate configuration and legal review.
+- **Zero Egress by Default:** 100% local execution. No network requests, no PII sent to servers. This can substantially reduce consent and GDPR overhead, but on-device storage may still be in scope of ePrivacy consent rules depending on purpose, so confirm with legal review.
 - **Sub-Millisecond Reactions:** Catch frustrated users _before_ they close the tab. Traditional analytics take minutes to process rage-clicks; PassiveIntent triggers in `< 2ms`.
 - **Detect True Hesitation:** Evaluates user reading speed and dwell-time anomalies dynamically, allowing you to trigger "Free Shipping" tooltips exactly when a user hesitates at checkout.
 - **Cold-Start Friendly Math:** Unlike brittle rule engines that overreact to brand-new users, PassiveIntent can apply Bayesian Laplace smoothing (`smoothingAlpha`) so Day-1 organic traffic is handled gracefully instead of being penalized by sparse-history spikes.
@@ -164,6 +164,58 @@ intent.on('dwell_time_anomaly', ({ zScore }) => {
     UI.showChatWidget('Need help completing your order?');
   }
 });
+```
+
+**8. Predictive Prefetch — Faster Navigation with the Speculation Rules API**
+
+Feed the on-device Markov predictions into the browser's [Speculation Rules API](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API) so likely next pages start loading before the click. No analytics export is needed, because the graph learns from each user's own navigation. Browsers without Speculation Rules support get `<link rel="prefetch">` hints.
+
+```ts
+import { createBrowserIntent } from '@passiveintent/core';
+import { enableSpeculativeNavigation } from '@passiveintent/core/extensions';
+
+const intent = createBrowserIntent();
+const stop = enableSpeculativeNavigation(intent, {
+  allow: new Set(['/pricing', '/signup', '/checkout']), // required allowlist
+  minProbability: 0.4, // default
+  maxUrls: 2, // default
+  action: 'prefetch', // default; 'prerender' runs the target page's JS, so opt in deliberately
+  eagerness: 'moderate', // default: speculate on hover/pointerdown
+});
+// stop() unsubscribes and removes inserted elements.
+```
+
+Templated labels such as `/products/:id` are skipped unless you pass `toUrl` to map them to real URLs. Only same-origin `http(s)` URLs are emitted.
+
+**9. Session Context for LLMs — Give an Assistant Behavioral Awareness**
+
+`createSessionContextRecorder()` keeps a compact rolling summary of the session (path, friction level, recent signals, allowlisted likely next pages) that you can pass to an on-device model (e.g. Chrome's built-in Prompt API) or your own backend. The recorder transmits nothing. Where the summary goes is up to you, and sending it off-device is an egress to disclose.
+
+```ts
+import { createBrowserIntent } from '@passiveintent/core';
+import { createSessionContextRecorder } from '@passiveintent/core/extensions';
+
+const intent = createBrowserIntent();
+const ctx = createSessionContextRecorder(intent, {
+  allowPredictions: (s) => PUBLIC_ROUTES.has(s), // without it, likelyNext stays empty
+});
+
+supportWidget.onOpen(async (question) => {
+  ctx.get(); // structured: { currentState, trajectory, likelyNext, recentSignals, friction, botSuspected, sessionMs }
+  const answer = await llm.prompt(`${ctx.toPrompt()}\n\nUser: ${question}`);
+});
+```
+
+`toPrompt()` renders a short plain-text block:
+
+```text
+[session context]
+current: /checkout/payment
+path: /cart > /checkout/shipping > /checkout/payment
+friction: elevated
+session: 312s
+likely next: /checkout/review (0.62)
+signals: dwell_time_anomaly@/checkout/payment=2.8
 ```
 
 ## Install
@@ -568,6 +620,9 @@ import { PropensityCalculator } from '@passiveintent/core';
 | ------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `computeBloomConfig`            | `(expectedItems: number, falsePositiveRate: number) => { bitSize, hashCount, estimatedFpRate }` | Pure math helper — compute Bloom parameters without instantiating `BloomFilter`. Tree-shakeable.                                                                                                                                  |
 | `normalizeRouteState`           | `(url: string) => string`                                                                       | Strips query strings/hash fragments, removes trailing slashes, and replaces UUID v4 / MongoDB ObjectID segments with `:id` — call this before `track()` to keep the state space compact.                                          |
+| `createRouteTemplateNormalizer` | `(templates: string[], { unmatched?: 'keep' \| 'drop' }) => (state: string) => string`          | Builds a `stateNormalizer` that collapses concrete paths onto templates (`/products/:slug`, `/account/*`) so readable slugs are never recorded or persisted. `unmatched: 'drop'` turns it into an allowlist.                      |
+| `enableSpeculativeNavigation`   | `(intent, options) => () => void`                                                               | Writes allowlisted Markov predictions into a `<script type="speculationrules">` (or `<link rel="prefetch">` fallback). From `/extensions`; see recipe 8.                                                                          |
+| `createSessionContextRecorder`  | `(intent, options?) => { get, toPrompt, dispose }`                                              | Rolling session summary for LLM prompts or rules layers. From `/extensions`; see recipe 9.                                                                                                                                        |
 | `MAX_STATE_LENGTH`              | `256` (constant)                                                                                | Hard upper bound on state label length accepted by `BroadcastSync`. Payloads exceeding this are silently dropped.                                                                                                                 |
 | `MAX_PLAUSIBLE_DWELL_MS`        | `1_800_000` (constant, 30 min)                                                                  | Threshold above which a dwell-time or tab-hidden duration is considered implausible (CPU suspend / OS sleep). Measurements exceeding this are discarded and trigger a `session_stale` event (when `dwellTime.enabled` is `true`). |
 | `ATTENTION_RETURN_THRESHOLD_MS` | `15_000` (constant, 15 s)                                                                       | Minimum tab-hidden duration before `attention_return` fires. Long enough to filter quick alt-tab glances; short enough to catch comparison shopping.                                                                              |

@@ -34,6 +34,11 @@ import {
   LocalStorageAdapter,
   MouseKinematicsAdapter,
 } from '@passiveintent/core/plugins/web';
+import {
+  createSessionContextRecorder,
+  enableSpeculativeNavigation,
+} from '@passiveintent/core/extensions';
+import { createRouteTemplateNormalizer } from '@passiveintent/core';
 const g = new MarkovGraph();
 g.incrementTransition('home', 'search');
 const b = new BloomFilter();
@@ -43,8 +48,16 @@ new ContinuousGraphModel();
 new LocalStorageAdapter();
 new BrowserLifecycleAdapter();
 new MouseKinematicsAdapter();
+const ctx = createSessionContextRecorder(m);
+enableSpeculativeNavigation(m, { allow: ['/search'] }); // no-op without document
+if (createRouteTemplateNormalizer(['/p/:slug'])('/p/x') !== '/p/:slug') {
+  throw new Error('route template smoke validation failed');
+}
 m.track('home');
 m.track('search');
+if (ctx.get().currentState !== 'search') {
+  throw new Error('extensions smoke validation failed');
+}
 if (!b.check('home') || g.getProbability('home', 'search') <= 0) {
   throw new Error('Package smoke validation failed');
 }

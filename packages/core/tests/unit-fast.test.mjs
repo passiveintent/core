@@ -818,7 +818,7 @@ test('dwell_time_anomaly fires for z-score above threshold', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'dwell-anomaly-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       dwellTime: {
         enabled: true,
@@ -882,7 +882,7 @@ test('dwell_time_anomaly respects minSamples gate', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'dwell-min-samples-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       dwellTime: {
         enabled: true,
@@ -925,7 +925,7 @@ test('dwell_time_anomaly is suppressed for suspected bots', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'dwell-bot-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: true,
       entropyGuard: {
         bufferSize: 5,
@@ -975,7 +975,7 @@ test('dwell_time_anomaly respects eventCooldownMs', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'dwell-cooldown-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       eventCooldownMs: 10000,
       dwellTime: {
@@ -1037,7 +1037,7 @@ test('dwell-time stats reset on resetSession (previousStateEnteredAt)', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'dwell-reset-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       dwellTime: {
         enabled: true,
@@ -1085,7 +1085,7 @@ test('bigrams are recorded when enableBigrams is true and threshold met', () => 
   try {
     const manager = new IntentManager({
       storageKey: 'bigram-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       enableBigrams: true,
       bigramFrequencyThreshold: 3,
@@ -1126,7 +1126,7 @@ test('bigrams are NOT recorded when enableBigrams is false (default)', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'bigram-disabled-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       // enableBigrams defaults to false
     });
@@ -1163,7 +1163,7 @@ test('bigrams are not recorded when unigram threshold is not met', () => {
   try {
     const manager = new IntentManager({
       storageKey: 'bigram-threshold-test',
-      storageAdapter: storage,
+      storage: storage,
       botProtection: false,
       enableBigrams: true,
       bigramFrequencyThreshold: 100, // very high — won't be met

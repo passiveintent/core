@@ -127,6 +127,11 @@ Place this near your app root when multiple components should share one engine.
 | `onError`  | `(error: Error) => void`           | Optional. Called when `IntentManager` construction throws. When provided, the error is swallowed and all hooks return safe zero-value snapshots. When omitted, the error propagates to the nearest `<IntentErrorBoundary>` or React error boundary. |
 | `children` | `ReactNode`                        | Descendant components can call `usePassiveIntent()` with no arguments.                                                                                                                                                                              |
 
+The underlying core now defaults to the in-memory `MemoryStorageAdapter`, so add
+`config.storage` or `adapters.storage` when you want browser persistence across
+reloads. Use `new BrowserStorageAdapter()` for browser `localStorage`
+persistence.
+
 ### `IntentErrorBoundary`
 
 Wrap `PassiveIntentProvider` to catch errors thrown by the `IntentManager` constructor (invalid config, restricted storage, etc.) and prevent them from crashing the whole tree.
@@ -168,16 +173,16 @@ usePassiveIntent(config: IntentManagerConfig): UsePassiveIntentReturn
 
 All returned methods are stable across re-renders.
 
-| Method              | Signature                                                             | Notes                                                              |
-| ------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `track`             | `(state: string) => void`                                             | Records a page view or custom state transition.                    |
-| `on`                | `(event, listener) => () => void`                                     | Typed subscription API. Returns a no-op unsubscribe during SSR.    |
-| `getTelemetry`      | `() => PassiveIntentTelemetry`                                        | Returns a fully shaped zero-value object until the engine is live. |
-| `predictNextStates` | `(threshold?, sanitize?) => { state: string; probability: number }[]` | Sorted Markov predictions.                                         |
-| `hasSeen`           | `(state: string) => boolean`                                          | Bloom filter membership test.                                      |
-| `incrementCounter`  | `(key: string, by?: number) => number`                                | Exact session counter increment.                                   |
-| `getCounter`        | `(key: string) => number`                                             | Reads a session counter.                                           |
-| `resetCounter`      | `(key: string) => void`                                               | Resets a session counter.                                          |
+| Method              | Signature                                                            | Notes                                                                                |
+| ------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `track`             | `(state: string) => void`                                            | Records a page view or custom state transition.                                      |
+| `on`                | `(event, listener) => () => void`                                    | Typed subscription API. Returns a no-op unsubscribe during SSR.                      |
+| `getTelemetry`      | `() => PassiveIntentTelemetry`                                       | Returns a fully shaped zero-value object until the engine is live.                   |
+| `predictNextStates` | `(threshold?, sanitize) => { state: string; probability: number }[]` | Sorted Markov predictions. `sanitize` is required so callers fail closed by default. |
+| `hasSeen`           | `(state: string) => boolean`                                         | Bloom filter membership test.                                                        |
+| `incrementCounter`  | `(key: string, by?: number) => number`                               | Exact session counter increment.                                                     |
+| `getCounter`        | `(key: string) => number`                                            | Reads a session counter.                                                             |
+| `resetCounter`      | `(key: string) => void`                                              | Resets a session counter.                                                            |
 
 ---
 
@@ -185,17 +190,17 @@ All returned methods are stable across re-renders.
 
 All hooks in this section require a `PassiveIntentProvider` ancestor.
 
-| Hook                                                 | Returns                                                | Purpose                                                                                                                        |
-| ---------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `useRouteTracker(pathname)`                          | `void`                                                 | Syncs the current route into the engine on every pathname change. Drop into your root layout for push-state SPAs.              |
-| `useExitIntent(select?)`                             | `{ triggered, state, likelyNext, dismiss, isPending }` | Reacts to `exit_intent`. `dismiss()` is deferred via `useTransition`; `isPending` is `true` while the reset is in-flight.      |
-| `useIdle(select?)`                                   | `{ isIdle, idleMs, isPending }`                        | Tracks `user_idle` and `user_resumed`. `isPending` included for interface consistency.                                         |
-| `useAttentionReturn(select?)`                        | `{ returned, hiddenDuration, dismiss, isPending }`     | Reacts when a user returns after triggering `attention_return`. `dismiss()` is deferred.                                       |
-| `useSignals()`                                       | `{ exitIntent, idle, attentionReturn }`                | Convenience composition of the three signal hooks above.                                                                       |
-| `usePropensity(targetState, options?, select?)`      | `number`                                               | Single-hop conversion score with dwell-time friction.                                                                          |
-| `usePropensityScore(targetState, options?, select?)` | `number`                                               | **Deprecated.** Use `usePropensity` instead — identical signature, safer under concurrent rendering. See migration note below. |
-| `usePredictiveLink(options?)`                        | `{ predictions }`                                      | Reads `predictNextStates()` on navigation and can inject `<link rel="prefetch">` tags.                                         |
-| `useEventLog(events, options?)`                      | `{ log, clear }`                                       | Bounded reverse-chronological log of selected engine events.                                                                   |
+| Hook                                                 | Returns                                                | Purpose                                                                                                                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useRouteTracker(pathname)`                          | `void`                                                 | Syncs the current route into the engine on every pathname change. Drop into your root layout for push-state SPAs.                                                   |
+| `useExitIntent(select?)`                             | `{ triggered, state, likelyNext, dismiss, isPending }` | Reacts to `exit_intent`. `dismiss()` is deferred via `useTransition`; `isPending` is `true` while the reset is in-flight.                                           |
+| `useIdle(select?)`                                   | `{ isIdle, idleMs, isPending }`                        | Tracks `user_idle` and `user_resumed`. `isPending` included for interface consistency.                                                                              |
+| `useAttentionReturn(select?)`                        | `{ returned, hiddenDuration, dismiss, isPending }`     | Reacts when a user returns after triggering `attention_return`. `dismiss()` is deferred.                                                                            |
+| `useSignals()`                                       | `{ exitIntent, idle, attentionReturn }`                | Convenience composition of the three signal hooks above.                                                                                                            |
+| `usePropensity(targetState, options?, select?)`      | `number`                                               | Single-hop conversion score with dwell-time friction.                                                                                                               |
+| `usePropensityScore(targetState, options?, select?)` | `number`                                               | **Deprecated.** Use `usePropensity` instead — identical signature, safer under concurrent rendering. See migration note below.                                      |
+| `usePredictiveLink(options?)`                        | `{ predictions }`                                      | Reads `predictNextStates()` on navigation and can inject `<link rel="prefetch">` tags. Provide `sanitize` to opt in; otherwise it fails closed with no predictions. |
+| `useEventLog(events, options?)`                      | `{ log, clear }`                                       | Bounded reverse-chronological log of selected engine events.                                                                                                        |
 
 ### `useRouteTracker`
 
@@ -247,12 +252,12 @@ const tier = usePropensity('/checkout', undefined, (s) =>
 
 ### Hook defaults
 
-| Hook                   | Default options                      |
-| ---------------------- | ------------------------------------ |
-| `usePropensity()`      | `alpha = 0.2`                        |
-| `usePropensityScore()` | `alpha = 0.2` _(deprecated)_         |
-| `usePredictiveLink()`  | `threshold = 0.3`, `prefetch = true` |
-| `useEventLog()`        | `maxEntries = 100`                   |
+| Hook                   | Default options                                             |
+| ---------------------- | ----------------------------------------------------------- |
+| `usePropensity()`      | `alpha = 0.2`                                               |
+| `usePropensityScore()` | `alpha = 0.2` _(deprecated)_                                |
+| `usePredictiveLink()`  | `threshold = 0.3`, `prefetch = true`, `sanitize = deny-all` |
+| `useEventLog()`        | `maxEntries = 100`                                          |
 
 ### Migrating from `usePropensityScore` to `usePropensity`
 
@@ -431,7 +436,7 @@ SSR support is explicit:
 track(state); // no-op
 on(event, listener); // returns a no-op unsubscribe
 getTelemetry(); // returns TELEMETRY_DEFAULT
-predictNextStates(); // []
+predictNextStates(0.3, () => true); // []
 hasSeen(state); // false
 ```
 

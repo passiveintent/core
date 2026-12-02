@@ -19,7 +19,7 @@ Traditional behavioral analytics platforms funnel every click, scroll, and rage-
 
 PassiveIntent takes the opposite approach. It is a tiny, tree-shakeable TypeScript SDK that runs the entire intent model **inside the user's browser**. It detects anomalous navigation — high-entropy wandering, trajectory divergence, dwell-time spikes — in under 2 milliseconds per `track()` call, with zero network overhead. When a B2B user starts exhibiting churn signals on your `/settings` or `/billing` pages, PassiveIntent can fire a Zendesk or Intercom support widget **before they close the tab** — not minutes later in a dashboard. It works in browsers, Node.js, Deno, Bun, Edge Workers, and SSR frameworks.
 
-**The core privacy guarantee:** PassiveIntent processes no personal data. It never observes who the user is — only the anonymous sequence of state labels your application explicitly provides. Because no personal data ever leaves the device, PassiveIntent falls outside the primary scope of GDPR data processing obligations and requires no consent banner, no cookie notice, no Data Processing Agreement, and no server-side data deletion workflow.
+**The core privacy guarantee:** PassiveIntent never sends behavioral data to PassiveIntent servers and never becomes your processor. It only observes the anonymous sequence of state labels your application explicitly provides. In the default zero-egress, in-memory deployment, no personal data leaves the device and the cleanest compliance posture applies. If you enable persistent browser storage or export graph data to your own infrastructure, your consent and controller obligations depend on your implementation and legal review.
 
 ---
 
@@ -141,7 +141,7 @@ There is no native SDK to integrate, no background entitlement to justify, and n
 
 The PassiveIntent SDK is a **local behavioral inference library**. As a user navigates your application, it:
 
-1. Records state transitions (page routes, UI milestones, custom events) into a sparse **Markov graph** stored in `localStorage`.
+1. Records state transitions (page routes, UI milestones, custom events) into a sparse **Markov graph** stored in the active `StorageAdapter` — browser apps typically use `localStorage` via `createBrowserIntent()` or `BrowserStorageAdapter`.
 2. Maintains a **Bloom filter** for O(1) membership tests ("has this user ever visited `/checkout`?").
 3. Continuously evaluates **transition entropy** — when a user starts wandering randomly (e.g. rage-clicking back and forth), a `high_entropy` event fires.
 4. Compares the live navigation trajectory against a **calibrated baseline graph** via log-likelihood scoring. Unusual paths trigger a `trajectory_anomaly` event.
@@ -169,7 +169,7 @@ All of this happens inside the user’s browser. No analytics endpoint. No finge
 | **Sub-millisecond hot path**  | `track()` averages **0.0019 ms** at steady state (p99 < 0.005 ms).                                                                                                                                                                                                                                                                                                                                      |
 | **SSR-safe**                  | All browser globals are behind `StorageAdapter` / `TimerAdapter` interfaces. Works in Next.js, Nuxt, Remix, and Cloudflare Workers without a `typeof window` guard.                                                                                                                                                                                                                                     |
 | **Isomorphic adapters**       | Ship your own storage and timer implementations for testing, Redis, or any other backing store.                                                                                                                                                                                                                                                                                                         |
-| **Dirty-flag persistence**    | `localStorage` writes only happen when state actually changed, eliminating jank on high-frequency routes.                                                                                                                                                                                                                                                                                               |
+| **Dirty-flag persistence**    | `StorageAdapter` writes only happen when state actually changed, eliminating jank on high-frequency routes. When `BrowserStorageAdapter` is in use, that means fewer `localStorage` writes.                                                                                                                                                                                                             |
 | **Bounded memory growth**     | LFU pruning evicts the least-used 20 % of states when the graph exceeds `maxStates` (default: 500).                                                                                                                                                                                                                                                                                                     |
 | **Cold-start smoothing**      | Unlike brittle rule engines that overreact to brand-new users, you can enable Bayesian Laplace smoothing (`smoothingAlpha`) so sparse Day-1 traffic is handled gracefully instead of being over-penalized by sparse-history spikes.                                                                                                                                                                     |
 | **Bot-resilient**             | EntropyGuard detects impossibly-fast timing patterns and silently suppresses entropy/trajectory events for suspected bots, preventing discount abuse.                                                                                                                                                                                                                                                   |
@@ -213,7 +213,7 @@ The Bloom filter never returns false negatives, but can return false positives �
 
 ### 3. `localStorage` quota limits
 
-`persist()` writes to `localStorage`. Browsers allow 5–10 MB per origin. The library's binary format keeps the payload to ~1.4 kB for 100 states, but extremely large graphs (thousands of states) can hit quota limits. Subscribe to `onError` to handle `QuotaExceededError` gracefully — the callback will receive `{ code: 'QUOTA_EXCEEDED', ... }` and `getTelemetry().engineHealth` will read `'quota_exceeded'`.
+When `BrowserStorageAdapter` is active (directly or via `createBrowserIntent()`), `persist()` writes to `localStorage`. Browsers allow 5–10 MB per origin. The library's binary format keeps the payload to ~1.4 kB for 100 states, but extremely large graphs (thousands of states) can hit quota limits. Subscribe to `onError` to handle `QuotaExceededError` gracefully — the callback will receive `{ code: 'QUOTA_EXCEEDED', ... }` and `getTelemetry().engineHealth` will read `'quota_exceeded'`.
 
 ### 4. Quantization rounding
 
@@ -854,17 +854,13 @@ const intent = new IntentManager({
 intent.on('state_change', ({ to }) => {
   // Predict the most probable next states with probability >= 40 %
   // Returns { state: string; probability: number }[] sorted descending by probability
-  const likelyNextStates = intent.predictNextStates(0.4);
+  const likelyNextStates = intent.predictNextStates(0.4, (state) => !isSensitiveRoute(state));
 
-  likelyNextStates
-    // ─── COMPLIANCE GUARDRAIL: see warning below ───────────────────────────────
-    .filter(({ state }) => !isSensitiveRoute(state))
-    // ───────────────────────────────────────────────────────────────────────────
-    .forEach(({ state }) => {
-      // router.prefetch() fetches the page bundle without navigating to it.
-      // The page appears to load instantly when the user clicks.
-      router.prefetch(state);
-    });
+  likelyNextStates.forEach(({ state }) => {
+    // router.prefetch() fetches the page bundle without navigating to it.
+    // The page appears to load instantly when the user clicks.
+    router.prefetch(state);
+  });
 });
 
 // Track every route change
@@ -873,7 +869,7 @@ router.events.on('routeChangeComplete', (url) => intent.track(url));
 
 **Why this works:**
 
-`intent.predictNextStates(threshold)` returns `{ state: string; probability: number }[]` — the outgoing states from the current node whose transition probability exceeds `threshold`, sorted descending by probability. After 5–10 navigations, the Markov graph has enough signal to predict the next page with high accuracy on well-worn paths (e.g., `/dashboard` → `/billing` → `/upgrade`). Combining this with a framework router's prefetch API means those bundles are already in the browser's memory before the user clicks.
+`intent.predictNextStates(threshold, sanitize)` returns `{ state: string; probability: number }[]` — the outgoing states from the current node whose transition probability exceeds `threshold`, filtered through your required `sanitize` allowlist and sorted descending by probability. After 5–10 navigations, the Markov graph has enough signal to predict the next page with high accuracy on well-worn paths (e.g., `/dashboard` → `/billing` → `/upgrade`). Combining this with a framework router's prefetch API means those bundles are already in the browser's memory before the user clicks.
 
 The result is not just a performance gain — it is a **retention signal**. A fast, responsive app has measurably lower bounce rates. PassiveIntent turns behavioral data that was already being collected for churn detection into a free performance dividend.
 
@@ -939,7 +935,7 @@ interface IntentManagerConfig {
   baseline?: SerializedMarkovGraph;
 
   // Isomorphic adapters — swap out for SSR / testing
-  storage?: StorageAdapter; // default: BrowserStorageAdapter
+  storage?: StorageAdapter; // default: MemoryStorageAdapter (volatile Map-backed storage)
   // Async storage backend (React Native AsyncStorage, IndexedDB wrappers, etc.)
   // Use IntentManager.createAsync(config) when providing this adapter so the
   // initial getItem() is awaited before construction. Cannot be combined with
@@ -1194,16 +1190,16 @@ import { usePassiveIntent } from '@passiveintent/react';
 import type { IntentManagerConfig, UsePassiveIntentReturn } from '@passiveintent/react';
 ```
 
-| Returned method     | Signature                                                             | Notes                                     |
-| ------------------- | --------------------------------------------------------------------- | ----------------------------------------- |
-| `track`             | `(event: string) => void`                                             | no-op before mount / after unmount        |
-| `on`                | `(event, handler) => () => void`                                      | returns a NOOP unsubscribe on SSR         |
-| `getTelemetry`      | `() => PassiveIntentTelemetry`                                        | empty object cast before mount            |
-| `predictNextStates` | `(threshold?, sanitize?) => { state: string; probability: number }[]` | `[]` before first mount                   |
-| `hasSeen`           | `(route: string) => boolean`                                          | `false` before first mount                |
-| `incrementCounter`  | `(key: string, by?: number) => number`                                | returns new value; `0` before mount / SSR |
-| `getCounter`        | `(key: string) => number`                                             | `0` before first mount                    |
-| `resetCounter`      | `(key: string) => void`                                               | —                                         |
+| Returned method     | Signature                                                            | Notes                                     |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| `track`             | `(event: string) => void`                                            | no-op before mount / after unmount        |
+| `on`                | `(event, handler) => () => void`                                     | returns a NOOP unsubscribe on SSR         |
+| `getTelemetry`      | `() => PassiveIntentTelemetry`                                       | empty object cast before mount            |
+| `predictNextStates` | `(threshold?, sanitize) => { state: string; probability: number }[]` | `[]` before first mount                   |
+| `hasSeen`           | `(route: string) => boolean`                                         | `false` before first mount                |
+| `incrementCounter`  | `(key: string, by?: number) => number`                               | returns new value; `0` before mount / SSR |
+| `getCounter`        | `(key: string) => number`                                            | `0` before first mount                    |
+| `resetCounter`      | `(key: string) => void`                                              | —                                         |
 
 #### Next.js App Router Example
 
@@ -1332,7 +1328,7 @@ interface IntentEngineConfig {
   persistence: IPersistenceAdapter;
   lifecycle: ILifecycleAdapter;
   input?: IInputAdapter; // optional — or drive manually via track()
-  storageKey?: string; // default: 'passive-intent-engine'
+  storageKey?: string; // default: 'passive-intent'
   stateNormalizer?: (state: string) => string;
   onError?: (error: { code: string; message: string }) => void;
 }
@@ -1341,13 +1337,13 @@ interface IntentEngineConfig {
 #### Standard Web Plugins
 
 `src/plugins/web/` ships four concrete implementations for the microkernel
-`IntentEngine`. These adapters are **browser-specific** — they depend on
+`IntentEngine`, published via `@passiveintent/core/plugins/web`. These adapters are **browser-specific** — they depend on
 `document`, `window.localStorage`, and browser navigation APIs. They are
 suitable only for standard browser environments. Non-browser hosts such as
 React Native or Electron (when using a native shell rather than a web view)
 require custom adapter implementations that satisfy the same four interfaces
 (`IInputAdapter`, `ILifecycleAdapter`, `IStateModel`, `IPersistenceAdapter`)
-using platform-native APIs — the `src/plugins/web/` adapters cannot be
+using platform-native APIs — the `@passiveintent/core/plugins/web` adapters cannot be
 reused on those platforms.
 
 | File                         | Implements            | Mechanism                                                                                                                                                                                              |
@@ -2938,16 +2934,16 @@ PassiveIntent's privacy guarantee is architectural, not policy-based. It is enfo
 
 The privacy properties of this library are not marketing copy. Here is how each claim is enforced and verifiable:
 
-| Claim                               | Verification                                                                                                                                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No network calls**                | `grep -r "fetch\|XMLHttpRequest\|sendBeacon\|WebSocket" src/` returns zero results. The `package.json` has no runtime dependencies. The minified bundle can be audited in `dist/index.js`.                 |
-| **No fingerprinting**               | No access to `navigator`, `screen`, `canvas`, `AudioContext`, or any known fingerprinting surface. EntropyGuard uses only `performance.now()` deltas from your own explicit `track()` calls.               |
-| **No PII**                          | `track()` accepts a `string` label chosen entirely by the application. The library never reads cookies, URL query parameters, form fields, local storage keys other than `storageKey`, or any DOM content. |
-| **Local storage only**              | Persistence routes exclusively through the `StorageAdapter` interface, which defaults to `window.localStorage`. Inspect the stored state at any time: `localStorage.getItem('passive-intent')`.            |
-| **Transparent & auditable**         | `src/` is the exact code that ships. `tsup` minifies but does not inject code. Source maps in `dist/` make the minified output human-readable.                                                             |
-| **User can clear state**            | `localStorage.removeItem('passive-intent')` wipes all learned state. No server-side copy exists.                                                                                                           |
-| **Temporal data is non-persistent** | Dwell-time accumulators (`dwellStats`) are held in memory only and never written to `localStorage`. Per-state timing distributions cannot be reconstructed across sessions.                                |
-| **Zero runtime dependencies**       | The dependency graph is empty — no transitive code paths can introduce egress, telemetry, or tracking.                                                                                                     |
+| Claim                               | Verification                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No network calls**                | `grep -r "fetch\|XMLHttpRequest\|sendBeacon\|WebSocket" src/` returns zero results. The `package.json` has no runtime dependencies. The minified bundle can be audited in `dist/index.js`.                                                                                                                                               |
+| **No fingerprinting**               | No access to `navigator`, `screen`, `canvas`, `AudioContext`, or any known fingerprinting surface. EntropyGuard uses only `performance.now()` deltas from your own explicit `track()` calls.                                                                                                                                             |
+| **No PII**                          | `track()` accepts a `string` label chosen entirely by the application. The library never reads cookies, URL query parameters, form fields, local storage keys other than `storageKey`, or any DOM content.                                                                                                                               |
+| **Browser-local when enabled**      | Persistence routes exclusively through the `StorageAdapter` interface. Plain `new IntentManager()` uses the in-memory `MemoryStorageAdapter`; `createBrowserIntent()` and `storage: new BrowserStorageAdapter()` write to `localStorage`. Inspect the default persisted state at `localStorage.getItem('passiveintent:passive-intent')`. |
+| **Transparent & auditable**         | `src/` is the exact code that ships. `tsup` minifies but does not inject code. Source maps in `dist/` make the minified output human-readable.                                                                                                                                                                                           |
+| **User can clear state**            | When browser persistence is enabled, `localStorage.removeItem('passiveintent:passive-intent')` wipes all learned state. With the default in-memory adapter, a page reload clears it automatically.                                                                                                                                       |
+| **Temporal data is non-persistent** | Dwell-time accumulators (`dwellStats`) are held in memory only and never written to `localStorage`. Per-state timing distributions cannot be reconstructed across sessions.                                                                                                                                                              |
+| **Zero runtime dependencies**       | The dependency graph is empty — no transitive code paths can introduce egress, telemetry, or tracking.                                                                                                                                                                                                                                   |
 
 ---
 
@@ -2987,7 +2983,7 @@ PassiveIntent falls into neither category:
 - The `localStorage` entry it writes contains only aggregate transition counts and anonymous navigation statistics. It contains no user identifier and cannot be used across origins or shared with third parties.
 - No personal data is processed at any point.
 
-The net result: **no cookie banner, no consent prompt, and no opt-out mechanism is legally required** for PassiveIntent itself under GDPR, UK GDPR, or ePrivacy. You should confirm this with your own legal counsel for your specific jurisdiction and use case, but the technical basis is sound.
+The net result: the clean **"no cookie banner, no consent prompt, and no opt-out mechanism"** headline applies to the default zero-egress, in-memory deployment. If you enable persistent browser storage or export graph data to your own infrastructure, assess ePrivacy / GDPR obligations with your own counsel. No DPA with PassiveIntent is required because PassiveIntent does not receive the data.
 
 ---
 

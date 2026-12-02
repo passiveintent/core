@@ -24,9 +24,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { IntentEngine } from '../dist/src/engine/intent-engine.js';
-import { ContinuousGraphModel } from '../dist/src/plugins/web/ContinuousGraphModel.js';
-import { LocalStorageAdapter } from '../dist/src/plugins/web/LocalStorageAdapter.js';
-import { MouseKinematicsAdapter } from '../dist/src/plugins/web/MouseKinematicsAdapter.js';
+import {
+  ContinuousGraphModel,
+  LocalStorageAdapter,
+  MouseKinematicsAdapter,
+} from '../dist/src/plugins/web/index.js';
 import { createBrowserIntent } from '../dist/src/factory.js';
 
 // ---------------------------------------------------------------------------
@@ -97,7 +99,7 @@ function makeModel({
 function makePersistence({ stored = null, throwOnSave = false } = {}) {
   const calls = { load: 0, save: /** @type {string[]} */ ([]) };
   const store = new Map();
-  if (stored !== null) store.set('passive-intent-engine', stored);
+  if (stored !== null) store.set('passive-intent', stored);
   return {
     persistence: {
       load(key) {
@@ -227,9 +229,59 @@ function makeEngine(opts = {}) {
 // Section 1 — IntentEngine: construction-time adapter wiring
 // ===========================================================================
 
-test('IntentEngine construction: calls persistence.load() exactly once', () => {
-  const { persistCalls } = makeEngine();
+test('IntentEngine construction: calls persistence.load() exactly once when data exists', () => {
+  const { persistCalls } = makeEngine({ persistence: { stored: '{}' } });
   assert.equal(persistCalls.load, 1);
+});
+
+test('IntentEngine construction: falls back to the legacy default key once when the default key is empty', () => {
+  const { model, calls: modelCalls } = makeModel();
+  const { lifecycle } = makeLifecycle();
+  const legacyPayload = '{"legacy":true}';
+  const loads = [];
+  const saves = [];
+  const engine = new IntentEngine({
+    stateModel: model,
+    persistence: {
+      load(key) {
+        loads.push(key);
+        return key === 'passive-intent-engine' ? legacyPayload : null;
+      },
+      save(key) {
+        saves.push(key);
+      },
+    },
+    lifecycle,
+  });
+  assert.deepEqual(loads, ['passive-intent', 'passive-intent-engine']);
+  assert.deepEqual(modelCalls.restore, [legacyPayload]);
+  engine.track('/a');
+  engine.track('/b');
+  engine.destroy();
+  assert.ok(saves.length > 0, 'expected a persist on destroy');
+  assert.ok(
+    saves.every((k) => k === 'passive-intent'),
+    `migrated data must be written under the new default key, got ${saves}`,
+  );
+});
+
+test('IntentEngine construction: does not consult the legacy key when a custom storageKey is set', () => {
+  const { model } = makeModel();
+  const { lifecycle } = makeLifecycle();
+  const loads = [];
+  new IntentEngine({
+    stateModel: model,
+    persistence: {
+      load(key) {
+        loads.push(key);
+        return null;
+      },
+      save() {},
+    },
+    lifecycle,
+    storageKey: 'my-app',
+  });
+  assert.deepEqual(loads, ['my-app']);
 });
 
 test('IntentEngine construction: calls stateModel.restore() with the persisted payload', () => {
@@ -473,6 +525,46 @@ test('IntentEngine track(): emits trajectory_anomaly when evaluateTrajectory ret
   assert.equal(events[0].zScore, 4.2);
   assert.equal(events[0].sampleSize, 35);
   assert.equal(events[0].confidence, 'high');
+  engine.destroy();
+});
+
+test('IntentEngine track(): trajectory_anomaly confidence is "medium" for sampleSize in [10, 30)', () => {
+  const { engine } = makeEngine({
+    model: {
+      trajectory: {
+        zScore: 3.1,
+        isAnomalous: true,
+        logLikelihood: -7,
+        baselineLogLikelihood: -2,
+        sampleSize: 20,
+      },
+    },
+  });
+  const events = [];
+  engine.on('trajectory_anomaly', (e) => events.push(e));
+  engine.track('/a');
+  engine.track('/b');
+  assert.equal(events[0].confidence, 'medium');
+  engine.destroy();
+});
+
+test('IntentEngine track(): trajectory_anomaly confidence is "low" for sampleSize < 10', () => {
+  const { engine } = makeEngine({
+    model: {
+      trajectory: {
+        zScore: 2.8,
+        isAnomalous: true,
+        logLikelihood: -5,
+        baselineLogLikelihood: -2,
+        sampleSize: 5,
+      },
+    },
+  });
+  const events = [];
+  engine.on('trajectory_anomaly', (e) => events.push(e));
+  engine.track('/a');
+  engine.track('/b');
+  assert.equal(events[0].confidence, 'low');
   engine.destroy();
 });
 
@@ -991,6 +1083,105 @@ test('LocalStorageAdapter: multiple adapters sharing storage are independent by 
   }
 });
 
+test('LocalStorageAdapter: delete() removes a previously saved value', () => {
+  const store = new Map();
+  global.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    const adapter = new LocalStorageAdapter();
+    adapter.save('intent-key', 'some-value');
+    assert.equal(adapter.load('intent-key'), 'some-value');
+    adapter.delete('intent-key');
+    assert.equal(adapter.load('intent-key'), null);
+  } finally {
+    delete global.window;
+  }
+});
+
+test('LocalStorageAdapter: delete() is a no-op in Node.js (no window object)', () => {
+  const adapter = new LocalStorageAdapter();
+  assert.doesNotThrow(() => adapter.delete('any-key'));
+});
+
+test('LocalStorageAdapter: delete() swallows SecurityError from removeItem', () => {
+  global.window = {
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {
+        const e = new Error('SecurityError');
+        e.name = 'SecurityError';
+        throw e;
+      },
+    },
+  };
+  try {
+    const adapter = new LocalStorageAdapter();
+    assert.doesNotThrow(() => adapter.delete('any-key'));
+  } finally {
+    delete global.window;
+  }
+});
+
+test('LocalStorageAdapter: load() migrates legacy unprefixed key to namespaced key on first read', () => {
+  const store = new Map();
+  // Pre-populate the store with a legacy (unprefixed) key, as if written by an old SDK version.
+  store.set('intent-key', 'legacy-value');
+  global.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    const adapter = new LocalStorageAdapter();
+    // First read: should find the legacy key, migrate it, and return the value.
+    assert.equal(adapter.load('intent-key'), 'legacy-value');
+    // After migration the value must be stored under the namespaced key.
+    assert.equal(
+      store.get('passiveintent:intent-key'),
+      'legacy-value',
+      'namespaced key must be written',
+    );
+    // The old unprefixed key must be removed.
+    assert.equal(store.has('intent-key'), false, 'legacy key must be deleted after migration');
+  } finally {
+    delete global.window;
+  }
+});
+
+test('LocalStorageAdapter: load() does NOT perform legacy migration for custom namespaces', () => {
+  const store = new Map();
+  // A custom-namespace adapter must never touch the unprefixed key.
+  store.set('intent-key', 'legacy-value');
+  global.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    const adapter = new LocalStorageAdapter('my-mfe:');
+    // The namespaced key is absent; migration must NOT fall back to the unprefixed key.
+    assert.equal(adapter.load('intent-key'), null);
+    // Legacy key must remain untouched.
+    assert.equal(
+      store.has('intent-key'),
+      true,
+      'legacy key must not be touched by a custom-namespace adapter',
+    );
+  } finally {
+    delete global.window;
+  }
+});
+
 // ===========================================================================
 // Section 8 — createBrowserIntent factory
 // ===========================================================================
@@ -1014,6 +1205,37 @@ test('createBrowserIntent: track() and on() are functional on the returned engin
   assert.equal(events.length, 1);
   assert.equal(events[0].to, '/test-page');
   engine.destroy();
+});
+
+test('createBrowserIntent: persists across instances with browser storage', () => {
+  const originalWindow = global.window;
+  const store = new Map();
+
+  try {
+    global.window = {
+      localStorage: {
+        getItem: (key) => store.get(key) ?? null,
+        setItem: (key, value) => store.set(key, value),
+        removeItem: (key) => store.delete(key),
+      },
+    };
+
+    const first = createBrowserIntent({ storageKey: 'test-factory-persist' });
+    first.track('/pricing');
+    first.destroy();
+
+    assert.ok(store.has('passiveintent:test-factory-persist'));
+
+    const second = createBrowserIntent({ storageKey: 'test-factory-persist' });
+    assert.equal(second.hasSeen('/pricing'), true);
+    second.destroy();
+  } finally {
+    if (originalWindow !== undefined) {
+      global.window = originalWindow;
+    } else {
+      delete global.window;
+    }
+  }
 });
 
 test('createBrowserIntent: custom onError is wired through to the engine', () => {

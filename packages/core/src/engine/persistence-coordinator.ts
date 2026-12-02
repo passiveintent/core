@@ -11,6 +11,7 @@ import type { BloomFilter } from '../core/bloom.js';
 import { BloomFilter as BloomFilterClass } from '../core/bloom.js';
 import { MarkovGraph as MarkovGraphClass } from '../core/markov.js';
 import { base64ToUint8 } from '../persistence/codec.js';
+import { DEFAULT_STORAGE_KEY, LEGACY_ENGINE_STORAGE_KEY } from '../defaults.js';
 import type {
   MarkovGraphConfig,
   PassiveIntentError,
@@ -164,6 +165,10 @@ export class PersistenceCoordinator implements PersistStrategyContext {
     let raw: string | null;
     try {
       raw = this.storage.getItem(this.storageKey);
+      // Upgrade path: createBrowserIntent() used to default to the legacy key.
+      if (raw === null && this.storageKey === DEFAULT_STORAGE_KEY) {
+        raw = this.storage.getItem(LEGACY_ENGINE_STORAGE_KEY);
+      }
     } catch (err) {
       if (this.onErrorCb) {
         this.onErrorCb({

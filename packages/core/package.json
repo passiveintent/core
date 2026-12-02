@@ -50,6 +50,16 @@
         "default": "./dist/calibration.cjs"
       }
     },
+    "./extensions": {
+      "import": {
+        "types": "./dist/extensions.d.ts",
+        "default": "./dist/extensions.js"
+      },
+      "require": {
+        "types": "./dist/extensions.d.ts",
+        "default": "./dist/extensions.cjs"
+      }
+    },
     "./plugins/web": {
       "import": {
         "types": "./dist/plugins/web/index.d.ts",

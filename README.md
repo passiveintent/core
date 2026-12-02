@@ -136,9 +136,9 @@ The calibration system rests on three pillars:
 PassiveIntent flips the traditional analytics threat model. By executing entirely in the browser, it provides **Zero Egress** behavioral tracking.
 
 - **Zero Network Egress:** The engine does not make HTTP requests. Behavioral data never leaves the user's device, making Man-in-the-Middle (MitM) interception impossible.
-- **Cryptographic Irreversibility:** We do not store browsing history. State visits are hashed into a fixed-size Bloom Filter using FNV-1a. Even if a host application suffers an XSS attack, the stolen memory payload cannot be reverse-engineered into a list of visited URLs.
-- **PII Eradication:** The native `RouteNormalizer` aggressively strips UUIDs, MongoDB ObjectIDs, and query strings before any math occurs, ensuring no Personally Identifiable Information ever enters the Markov matrix.
-- **GDPR & CCPA Safe:** Because no PII is stored and no data is transmitted to third-party servers, PassiveIntent operates entirely outside the scope of traditional cookie-consent and data-processing liabilities.
+- **Identifier Minimization:** The native `RouteNormalizer` strips query strings, hash fragments, UUIDs, MongoDB ObjectIDs and long numeric IDs before any math occurs. For human-readable slugs (e.g. `/products/hiv-home-test`), add `createRouteTemplateNormalizer(templates, { unmatched: 'drop' })`: matching paths collapse to templates such as `/products/:slug`, and paths matching no template are not recorded at all. With the default `unmatched: 'keep'`, unmatched paths are recorded unchanged.
+- **Honest XSS threat model:** The persisted Markov graph contains the normalized state labels in plaintext so predictions can return them. A script already running in your origin can read them, exactly as it can read any other `localStorage` data. Salting or encrypting at rest would not help, because the key would ship in the same bundle. The effective control is to not record sensitive path segments at all (see above), plus a strict CSP. See "Threat Model & Security Boundary" in the [architecture doc](./packages/core/docs/architecture.md).
+- **Privacy-friendly by design, not a legal exemption:** No PII is transmitted and nothing leaves the device by default, which shrinks your GDPR/CCPA surface considerably. Storing behavioral state in `localStorage` can still fall under ePrivacy (Art. 5(3)) consent rules in the EU depending on purpose, so review your implementation with counsel.
 
 ---
 

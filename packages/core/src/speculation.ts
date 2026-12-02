@@ -31,7 +31,7 @@
  *    deliberately.
  *  - Templated labels (any segment starting with `:` or equal to `*`, e.g.
  *    `/products/:id`) are skipped unless `toUrl` maps them to a real URL.
- *  - Only same-origin `http(s)` URLs are emitted.
+ *  - Only same-origin `http(s)` URLs are emitted, as absolute URLs.
  *  - SSR-safe: a no-op returning a no-op disposer when `document` is absent.
  */
 
@@ -160,7 +160,10 @@ export function enableSpeculativeNavigation(
       }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
       if (origin && parsed.origin !== origin) continue;
-      const href = parsed.pathname + parsed.search;
+      // Emit the absolute URL. A bare pathname is re-parsed by the browser, and
+      // a same-origin path such as '//other.example/x' would then resolve to
+      // another host, bypassing the origin check above.
+      const href = parsed.origin + parsed.pathname + parsed.search;
       if (!urls.includes(href)) urls.push(href);
     }
     return urls;

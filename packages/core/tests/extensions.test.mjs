@@ -165,12 +165,12 @@ test('speculation: writes a speculationrules script with allowlisted likely rout
       onUpdate: (u) => updates.push(u),
     });
     m.track('/a');
-    assert.deepEqual(updates.at(-1), ['/b']);
+    assert.deepEqual(updates.at(-1), ['https://shop.example/b']);
     assert.equal(head.children.length, 1);
     const script = head.children[0];
     assert.equal(script.type, 'speculationrules');
     assert.deepEqual(JSON.parse(script.textContent), {
-      prefetch: [{ source: 'list', urls: ['/b'], eagerness: 'moderate' }],
+      prefetch: [{ source: 'list', urls: ['https://shop.example/b'], eagerness: 'moderate' }],
     });
     stop();
     assert.equal(head.children.length, 0, 'disposer removes inserted elements');
@@ -193,7 +193,7 @@ test('speculation: respects allowlist, prerender opt-in and maxUrls', () => {
     });
     m.track('/a');
     assert.deepEqual(JSON.parse(head.children[0].textContent), {
-      prerender: [{ source: 'list', urls: ['/c'], eagerness: 'immediate' }],
+      prerender: [{ source: 'list', urls: ['https://shop.example/c'], eagerness: 'immediate' }],
     });
     stop();
 
@@ -204,7 +204,9 @@ test('speculation: respects allowlist, prerender opt-in and maxUrls', () => {
     });
     m.track('/x');
     m.track('/a');
-    assert.deepEqual(JSON.parse(head.children[0].textContent).prefetch[0].urls, ['/b']);
+    assert.deepEqual(JSON.parse(head.children[0].textContent).prefetch[0].urls, [
+      'https://shop.example/b',
+    ]);
     stop2();
     m.destroy();
   } finally {
@@ -246,7 +248,7 @@ test('speculation: skips templated labels and cross-origin URLs, honours toUrl',
     m.track('/z');
     m.track('/a');
     assert.deepEqual(JSON.parse(head.children[0].textContent).prefetch[0].urls, [
-      '/products/featured',
+      'https://shop.example/products/featured',
     ]);
     stop3();
     m.destroy();
@@ -265,7 +267,7 @@ test('speculation: falls back to <link rel=prefetch> without Speculation Rules s
     assert.equal(head.children.length, 1);
     assert.equal(head.children[0].tagName, 'LINK');
     assert.equal(head.children[0].rel, 'prefetch');
-    assert.equal(head.children[0].href, '/b');
+    assert.equal(head.children[0].href, 'https://shop.example/b');
     stop();
     m.destroy();
   } finally {
@@ -355,4 +357,27 @@ test('session context: records signals and derives friction', () => {
   rec.dispose();
   assert.equal(listeners.size, 0, 'dispose unsubscribes every listener');
   rec.dispose(); // idempotent
+});
+
+test('speculation: a same-origin URL with a // path cannot redirect to another host', () => {
+  const head = installFakeDocument();
+  try {
+    const m = makeManager();
+    train(m);
+    const stop = enableSpeculativeNavigation(m, {
+      allow: ['/b'],
+      minProbability: 0.5,
+      toUrl: () => 'https://shop.example//other.example/page',
+    });
+    m.track('/a');
+    const urls = JSON.parse(head.children[0].textContent).prefetch[0].urls;
+    assert.deepEqual(urls, ['https://shop.example//other.example/page']);
+    for (const u of urls) {
+      assert.equal(new URL(u, 'https://shop.example/').host, 'shop.example');
+    }
+    stop();
+    m.destroy();
+  } finally {
+    uninstallFakeDocument();
+  }
 });

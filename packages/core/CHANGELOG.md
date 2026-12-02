@@ -23,7 +23,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - `@passiveintent/core/plugins/web` subpath export for the browser microkernel adapters.
-- **`createRouteTemplateNormalizer(templates, { unmatched })`**: a `stateNormalizer` factory that collapses concrete paths onto route templates (`/products/:slug`, `/account/*`) so human-readable slugs never reach the Markov graph or storage. `unmatched: 'drop'` records only allowlisted routes. Malformed templates throw at construction.
+- **`createRouteTemplateNormalizer(templates, { unmatched })`**: a `stateNormalizer` factory that collapses matching paths onto route templates (`/products/:slug`, `/account/*`). Unmatched paths are kept unchanged by default; `unmatched: 'drop'` excludes them, so only template labels reach the Markov graph or storage. Malformed templates throw at construction.
 - **`@passiveintent/core/extensions` entry point** (opt-in, so the main bundle is unchanged) with:
   - **`enableSpeculativeNavigation(intent, options)`**: writes allowlisted next-route predictions into a `<script type="speculationrules">` element on every `state_change`, falling back to `<link rel="prefetch">`. It requires an allowlist, defaults to `prefetch` with `moderate` eagerness, skips templated labels unless `toUrl` is given, emits only same-origin URLs, and is SSR-safe.
   - **`createSessionContextRecorder(intent, options)`**: a rolling session summary (`currentState`, `trajectory`, allowlisted `likelyNext`, `recentSignals`, derived `friction`, `botSuspected`) with `toPrompt()` for LLM prompts. It transmits nothing.
